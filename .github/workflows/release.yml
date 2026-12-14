@@ -1,0 +1,43 @@
+# A tag v<version> on main, after the same checks as CI:
+# - packs the package and attaches the file to a GitHub release of that tag, so an app can install it from that address;
+# - publishes it to npm when the repository's variable NPM_PUBLISH is 'true'. npm trusts this workflow by its file name (npm's trusted publishing, which needs
+#   npm 11.5.1 or later: Node 24 has it), so no token is kept here, and npm adds the provenance statement itself.
+# The tag must match package.json's version.
+name: release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+  github:
+    needs: check
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # to make the release and attach the package
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24 }
+      - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm ci && npm pack
+      - run: gh release create "$GITHUB_REF_NAME" omn-edge-spine-client-*.tgz --verify-tag --title "$GITHUB_REF_NAME" --notes "What changed is in CHANGELOG.md."
+        env: { GH_TOKEN: '${{ github.token }}' }
+  npm:
+    needs: check
+    if: vars.NPM_PUBLISH == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # for npm's trusted publishing and the provenance statement
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 24, registry-url: 'https://registry.npmjs.org' }
+      - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm ci
+      - run: npm publish
