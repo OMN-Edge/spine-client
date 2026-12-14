@@ -4,7 +4,7 @@
  */
 export { toB64, fromB64, type Sodium } from './sodium.js';
 export {
-  spineApp, assertion, openSealedPart, sealEnvelope, visitFiles, jwtParts, SpineError,
+  spineApp, assertion, openSealedPart, sealEnvelope, visitFiles, jwtParts, usableEmail, SpineError,
   type SpineApp, type AppConfig, type SealedPart, type SignedIn, type SpineEvent, type Inbox, type VisitFile,
 } from './app.js';
 export {

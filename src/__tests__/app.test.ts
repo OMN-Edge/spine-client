@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { jwtParts, spineApp, type AppConfig } from '../app.js';
+import { jwtParts, spineApp, usableEmail, type AppConfig } from '../app.js';
 import { fromB64, toB64 } from '../sodium.js';
 import { sodium } from './sodium.js';
 
@@ -9,7 +9,7 @@ import { sodium } from './sodium.js';
  */
 const URL_ = 'https://spine.test';
 
-async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other' } = {}) {
+async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other'; email?: string } = {}) {
   const s = await sodium();
   const spineKey = s.crypto_sign_keypair();
   const otherKey = s.crypto_sign_keypair();
@@ -41,7 +41,7 @@ async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other' } = 
     if (u.pathname === '/.well-known/openid-configuration') return answer({ issuer: o.issuer ?? URL_, jwks_uri: `${URL_}/jwks`, token_endpoint: `${URL_}/token`, authorization_endpoint: `${URL_}/authorize` });
     if (u.pathname === '/jwks') return answer({ keys: [{ kid: 'k1', kty: 'OKP', crv: 'Ed25519', x: toB64(s, spineKey.publicKey) }] });
     if (u.pathname === '/token') return answer({
-      id_token: jwt({ iss: URL_, aud: o.aud ?? 'app-1', sub: 'person-1', nonce, exp: Math.floor(Date.now() / 1000) + 300, email: 'ana@example.test', email_verified: true }),
+      id_token: jwt({ iss: URL_, aud: o.aud ?? 'app-1', sub: 'person-1', nonce, exp: Math.floor(Date.now() / 1000) + 300, email: o.email ?? 'ana@example.test', email_verified: true }),
       access_token: 'at-1', scope: 'openid email visits', spine_sealed: sealedPart(),
     });
     if (u.pathname === '/api/inbox/in-1/deliveries') return answer({ id: 'd-1', at: '2026-12-14T10:00:00Z' }, 201);
@@ -139,3 +139,23 @@ describe('the certificate for a cabinet\'s own key', () => {
     expect(() => t.app.certificate('cabinet-1', 'Cabinet Unu', 'k', Number.NaN)).toThrow(/days/);
   });
 });
+
+describe('the email Spine gives', () => {
+  it('is taken only when a mail can be sent to it safely: never one that reads as two recipients or a name, nor one with something invisible in it', () => {
+    for (const ok of ['ana@example.test', 'ana.pop+spine@mail.example.test', "o'neil@example.test"]) expect(usableEmail(ok), ok).toBe(true);
+    for (const bad of [
+      'ana@example.test,eve@evil.test', '"ana,eve"@example.test', 'Ana <ana@example.test>', 'ana@example.test>', 'ana pop@example.test', 'ana@example.test ',
+      'ana;eve@example.test', 'ana@exam_ple.test', 'ana@example', `${'a'.repeat(250)}@example.test`,
+      'ana\u200b@example.test', 'ana\u202e@example.test', 'ana\u00ad@example.test', 'ana@example.test\n', 'ana\ufeff@example.test',
+    ]) expect(usableEmail(bad), JSON.stringify(bad)).toBe(false);
+    expect(usableEmail(undefined)).toBe(false);
+  });
+
+  it('is left out of what signing in gives when Spine sends one with a comma', async () => {
+    const t = await setUp({ email: '"ana,eve"@example.test' });
+    const started = await t.app.start({ scope: ['openid', 'email'] });
+    t.setNonce(started.nonce);
+    expect((await t.app.finish('code', started.verifier, started.nonce)).email).toBeNull();
+  });
+});
+

@@ -63,10 +63,16 @@ export class SpineError extends Error {
 
 /** A client assertion (RFC 7523) lives two minutes. */
 const ASSERTION_S = 120;
-/** An address Spine gives is taken only when it looks like one, with nothing that could break a page or a header. */
-const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
+/**
+ * An address Spine gives is taken only when a mail can be sent to it safely: no comma, quote, angle bracket or space, so it can never be read as two recipients or as a
+ * name, at most 254 characters, and nothing invisible or that turns the text around.
+ */
+const EMAIL = /^(?=.{1,254}$)[A-Za-z0-9.!#$%&'*+/=?^_{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,5}$/;
 // eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u001f\u007f\u2028\u2029]/;
+const CONTROL = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff\u00ad\u034f\u061c\u180e\u2800\u3164\uffa0\ufe00-\ufe0f]/;
+
+/** Whether an address Spine gave can be used as one: what `finish` gives as `email`, and null otherwise. */
+export const usableEmail = (v: unknown): v is string => typeof v === 'string' && EMAIL.test(v) && !CONTROL.test(v);
 
 const random = (s: Sodium, n: number) => toB64(s, s.randombytes_buf(n));
 const sha256 = async (s: Sodium, text: string) => toB64(s, new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text))));
@@ -183,7 +189,7 @@ export function spineApp(config: AppConfig) {
       const tokens = await json(await fetchFn(d.token_endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: form }), 'token');
       const claims = await client.checkIdToken(String(tokens.id_token ?? ''), nonce);
       const sealed = typeof tokens.spine_sealed === 'string' ? openSealedPart(s, tokens.spine_sealed, config.keys.box.private, config.clientId, nonce) : null;
-      const email = typeof claims.email === 'string' && EMAIL.test(claims.email) && !CONTROL.test(claims.email) ? { address: claims.email, verified: claims.email_verified === true } : null;
+      const email = usableEmail(claims.email) ? { address: claims.email, verified: claims.email_verified === true } : null;
       return { sub: claims.sub as string, scope: String(tokens.scope ?? '').split(' ').filter(Boolean), accessToken: typeof tokens.access_token === 'string' ? tokens.access_token : null, fromKey: sealed?.from ?? null, sealed: sealed?.part ?? null, email };
     },
 

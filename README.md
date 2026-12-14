@@ -11,7 +11,7 @@ Spine's own CI runs the released package against Spine, so a change to Spine tha
 | Part | Where it runs | What it does |
 |---|---|---|
 | `spineApp(config)` | the app's server | Sign-in (`start`, `finish`, `checkIdToken`), the inbox (`inboxOpen`, `sendVisit`, `send`, `deliver`, `askLink`, `replies`, `openReply`, `appLink`), studies (`startStudy`, `studyState`, `finishStudy`, `dropStudy`), `certificate` for a cabinet's own key, the feed (`events`), `backboneSession`, `depositSession`. |
-| `openSealedPart`, `assertion`, `sealEnvelope`, `jwtParts` | either | The pieces `spineApp` is made of, for an app that needs one alone: a staff browser sealing a visit signed with a cabinet's key uses `sealEnvelope` with `via`. |
+| `openSealedPart`, `assertion`, `sealEnvelope`, `jwtParts`, `usableEmail` | either | The pieces `spineApp` is made of, for an app that needs one alone: a staff browser sealing a visit signed with a cabinet's key uses `sealEnvelope` with `via`. |
 | `newClinic`, `nextVersion`, `newCareFile`, `keyPair`, `sealTo`, `openSealedKey`, `recoveryPair`, `recoveryText`, `recoveryFromText`, `fingerprint`, `sameCode`, `sharedFileId` | the devices of a clinic's people | The clinic backbone's keys. `K`, `F`, private keys and `R` never leave the device. |
 | `sealRecord`, `openRecord`, `backboneCall`, `recordReader`, `openLargeRecord` | the devices of a clinic's people | Records sealed with the clinic and the file inside, calls with the person's backbone session, a record read in parts (`Range` with `If-Range`), a large record opened a chunk at a time. |
 | `sealFile`, `sealedSource`, `studySource`, `openFile`, `openHead`, `openChunk`, `openChunked`, … | either | `SPS2`, the chunked sealed format of a large record and of a study: sealed a piece at a time as an upload asks for it, opened a chunk at a time, each chunk only as that chunk of that record or study. At most three reads at once (Spine gives an account eight read slots), a failed read tried twice more. |
@@ -42,7 +42,7 @@ Ask for everything the app will need in one approval: a later approval with less
 From a release:
 
 ```bash
-npm install https://github.com/OMN-Edge/spine-client/releases/download/v0.1.0/omn-edge-spine-client-0.1.0.tgz
+npm install https://github.com/OMN-Edge/spine-client/releases/download/v0.1.1/omn-edge-spine-client-0.1.1.tgz
 ```
 
 The lockfile keeps the file's hash, so a file replaced on the release fails the install.

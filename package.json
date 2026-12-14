@@ -1,6 +1,6 @@
 {
   "name": "@omn-edge/spine-client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "license": "MIT",
   "type": "module",
   "description": "An app's side of Spine's guides for clinic apps: signing a person in with Spine, sending visits and large files to their inbox, the app's feed, and a clinic's keys and sealed records on the clinic backbone, with Spine's chunked sealed format (SPS2). Runs in Node and in the browser, with the app's own libsodium.",
