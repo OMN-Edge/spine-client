@@ -35,7 +35,7 @@ export interface SealedPart {
 export interface SignedIn {
   sub: string;
   scope: string[];
-  /** The access token: what a backbone session or a deposit session is made of. Used at once and never kept. */
+  /** The access token: what a backbone session is made of. Used at once and never kept. */
   accessToken: string | null;
   /** The person's key the sealed part came from, and the part itself, when the person's device sealed one. */
   fromKey: string | null;
@@ -156,12 +156,18 @@ export function spineApp(config: AppConfig) {
   const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
   const inboxPath = (inbox: { inbox: string }, rest = '') => api(`/api/inbox/${encodeURIComponent(inbox.inbox)}${rest}`);
   const gone = (res: Response) => { if (res.status === 404) throw new SpineError('the person ended the inbox', 404, 'not_found'); return res; };
-  /** A session made of an access token (the backbone's step 1, or a deposit session in its step 9). */
-  const session = async (path: string, accessToken: string, what: string) => {
-    const body = await json(await fetchFn(api(path), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: accessToken }) }), what);
+  /** A session (the backbone's step 1, or a drop-box session in its step 9), checked to be in the guide's form. */
+  const sessionOf = (body: Record<string, unknown>, what: string) => {
     if (typeof body.session !== 'string' || typeof body.expires_at !== 'string') throw new SpineError(`${what}: not in the guide's form`);
     return { session: body.session, expires_at: body.expires_at };
   };
+  /** A call of the app's server alone, proved with an assertion signed by the app's own key for exactly this route. */
+  const asServer = async (path: string, body: unknown, what: string) => {
+    const d = await discover();
+    const proof = assertion(s, config.clientId, `${d.issuer}${path}`, config.keys.sign.private);
+    return json(await fetchFn(api(path), { method: 'POST', headers: { ...bearer(proof), 'content-type': 'application/json' }, body: JSON.stringify(body) }), what);
+  };
+  const label = (l: string) => { if (!/^[A-Za-z0-9_-]{16,128}$/.test(l)) throw new SpineError('a label is 16 to 128 characters of A-Za-z0-9_-'); return l; };
 
   const client = {
     issuer: config.url,
@@ -323,9 +329,33 @@ export function spineApp(config: AppConfig) {
     },
 
     /** A session in a clinic's area (the backbone guide, step 1), from a sign-in that asked `clinic`. */
-    backboneSession: (accessToken: string) => session('/api/backbone/sessions', accessToken, 'backbone session'),
-    /** A person's deposit session (the backbone guide, step 9), from a sign-in that asked `upload`. */
-    depositSession: (accessToken: string) => session('/api/backbone/deposits/sessions', accessToken, 'deposit session'),
+    async backboneSession(accessToken: string): Promise<{ session: string; expires_at: string }> {
+      const body = await json(await fetchFn(api('/api/backbone/sessions'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: accessToken }) }), 'backbone session');
+      return sessionOf(body, 'backbone session');
+    },
+
+    /**
+     * A drop-box session for one clinic (the backbone guide, step 9), opened by the app's server for a patient it signed in however it signs them in: it names no patient and
+     * no account, lasts two hours, and is handed to the patient's browser for that clinic's deposit routes alone.
+     */
+    async depositSession(clinic: string): Promise<{ session: string; expires_at: string }> {
+      return sessionOf(await asServer('/api/backbone/deposits/sessions', { clinic }, 'deposit session'), 'deposit session');
+    },
+
+    /**
+     * Spine's half of a patient's key (the backbone guide, step 11), under a label the app made (`patientLabel`): made the first time (`made`), the same every time after.
+     * Asked at each of the patient's sign-ins and never kept. `403 address` when the app named its server's addresses and this request came from another.
+     */
+    async keyShare(l: string): Promise<{ share: string; made: boolean }> {
+      const body = await asServer('/api/backbone/key-shares', { label: label(l) }, 'key share');
+      if (typeof body.share !== 'string') throw new SpineError('key share: not in the guide\'s form');
+      return { share: body.share, made: body.made === true };
+    },
+
+    /** Forgets Spine's half under a label: whatever was sealed to the key it made cannot be opened again, by anyone. False when there was none. */
+    async forgetKeyShare(l: string): Promise<boolean> {
+      return (await asServer('/api/backbone/key-shares/forget', { label: label(l) }, 'forget key share')).forgotten === true;
+    },
   };
   return client;
 }

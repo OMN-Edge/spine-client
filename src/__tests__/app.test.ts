@@ -45,6 +45,9 @@ async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other'; ema
       access_token: 'at-1', scope: 'openid email visits', spine_sealed: sealedPart(),
     });
     if (u.pathname === '/api/inbox/in-1/deliveries') return answer({ id: 'd-1', at: '2026-12-14T10:00:00Z' }, 201);
+    if (u.pathname === '/api/backbone/deposits/sessions') return answer({ session: 'ds-1', expires_at: '2026-12-16T12:00:00Z', clinic: { id: 'c-1' } }, 201);
+    if (u.pathname === '/api/backbone/key-shares') return answer({ share: toB64(s, new Uint8Array(32).fill(7)), made: true });
+    if (u.pathname === '/api/backbone/key-shares/forget') return answer({ forgotten: true });
     if (u.pathname === '/api/apps/events') return answer({ events: [{ id: 'e1', kind: 'taken', sub: 'person-1', inbox: 'in-1', at: '2026-12-14T10:00:00Z' }], next: 'e1', more: false });
     return answer({ error: 'not here' }, 404);
   }) as unknown as typeof fetch;
@@ -159,3 +162,35 @@ describe('the email Spine gives', () => {
   });
 });
 
+
+describe('what only the app\'s server asks', () => {
+  /** The assertion a call carried, its signature checked with the app's public key, and its body. */
+  const proved = (t: Awaited<ReturnType<typeof setUp>>, path: string) => {
+    const call = t.calls.find(c => new URL(c.url).pathname === path)!;
+    const token = String((call.init?.headers as Record<string, string>).authorization).replace(/^Bearer /, '');
+    const parts = jwtParts(t.s, token)!;
+    return { ok: t.s.crypto_sign_verify_detached(parts.signature, t.s.from_string(parts.signed), t.appSign.publicKey), aud: parts.claims.aud, body: JSON.parse(String(call.init?.body)) };
+  };
+
+  it('opens a drop-box session for a clinic with an assertion for that route, naming no patient and no access token', async () => {
+    const t = await setUp();
+    expect(await t.app.depositSession('c-1')).toEqual({ session: 'ds-1', expires_at: '2026-12-16T12:00:00Z' });
+    const p = proved(t, '/api/backbone/deposits/sessions');
+    expect(p).toEqual({ ok: true, aud: `${URL_}/api/backbone/deposits/sessions`, body: { clinic: 'c-1' } });
+  });
+
+  it('asks for Spine\'s half of a patient\'s key and forgets it, each with an assertion for its own route', async () => {
+    const t = await setUp();
+    expect(await t.app.keyShare('a'.repeat(43))).toEqual({ share: toB64(t.s, new Uint8Array(32).fill(7)), made: true });
+    expect(proved(t, '/api/backbone/key-shares')).toEqual({ ok: true, aud: `${URL_}/api/backbone/key-shares`, body: { label: 'a'.repeat(43) } });
+    expect(await t.app.forgetKeyShare('a'.repeat(43))).toBe(true);
+    expect(proved(t, '/api/backbone/key-shares/forget').aud).toBe(`${URL_}/api/backbone/key-shares/forget`);
+  });
+
+  it('sends no label Spine would refuse', async () => {
+    const t = await setUp();
+    await expect(t.app.keyShare('short')).rejects.toThrow(/16 to 128/);
+    await expect(t.app.keyShare('a'.repeat(42) + '/')).rejects.toThrow(/16 to 128/);
+    expect(t.calls.some(c => c.url.includes('key-shares'))).toBe(false);
+  });
+});

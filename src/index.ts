@@ -9,8 +9,11 @@ export {
 } from './app.js';
 export {
   keyPair, sealTo, openSealedKey, recoveryPair, recoveryText, recoveryFromText, fingerprint, sameCode, newClinic, nextVersion, newCareFile, sharedFileId, sealRecord, openRecord,
-  backboneCall, recordReader, openLargeRecord, type KeyPair, type Access, type BackboneAt,
+  backboneCall, recordReader, openLargeRecord, deleteFile, makeCopy, saveCopy, listCopies, endCopy, type KeyPair, type Access, type BackboneAt,
 } from './backbone.js';
+export {
+  patientLabel, patientHalf, patientSeed, patientKeyPair, sealCopy, openCopy, readCopy, copyVersions, readCopyVersion, type CopyPlace, type CopyAt,
+} from './patient.js';
 export {
   CHUNK, START, MAX_BYTES, MAX_STUDY, bigKey, chunkRange, chunksOf, sealedSize, sealHead, sealChunk, openHead, openChunk, openFile, sealFile, sealedSource, studySource, contentHash,
   type Place, type Sps2Header, type SealedSource,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+For Spine's patient copies and anonymous uploads. **Changes an app must make:** `depositSession` now takes the clinic's id and is asked by the app's server with an assertion of its own key, as Spine now requires: it names no patient and needs no sign-in with `upload` (0.1.x sent the person's access token, which Spine refuses now). `Access` no longer has `everyone`, which Spine refuses: every patient has a care file.
+
+New: `keyShare` and `forgetKeyShare` (Spine's half of a patient's key, asked by the app's server); `patientLabel`, `patientHalf`, `patientSeed` and `patientKeyPair` (a patient's key from the app's root and Spine's half, as Spine's guide writes it); `sealCopy` and `openCopy` (a patient's copy, sealed to their key with the clinic, file and copy named inside); `makeCopy`, `saveCopy`, `listCopies` and `endCopy` (the care team's routes); `readCopy`, `copyVersions` and `readCopyVersion` (the patient's browser, with no session); `deleteFile` (a file deleted with everything in it).
+
 ## 0.1.1
 
 The email Spine gives at sign-in is held again to the check the code it came from had: only the characters an address may hold, so none with a comma, a quote, an angle bracket or a space (which a mail could read as two recipients or a name), at most 254 characters, and nothing invisible or that turns the text around (zero-width, direction marks, soft hyphen and the like). 0.1.0 let those through. The check is exported as `usableEmail`.

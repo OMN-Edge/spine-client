@@ -72,7 +72,8 @@ export const fingerprint = (s: Sodium, publicKey: string) => base32(s.crypto_gen
 /** Whether what was typed is this code, read the way a person writes it. */
 export const sameCode = (typed: string, code: string) => asWritten(typed) === code.replace(/-/g, '');
 
-export type Access = 'care_team_and_admins' | 'care_team' | 'everyone';
+/** Who opens a care file besides its care team: the clinic's admins too, or nobody else. Every patient has a care file of their own. */
+export type Access = 'care_team_and_admins' | 'care_team';
 
 /** Everything the owner's device makes when the clinic is set up (step 2), and the body Spine takes. `r` is shown to the owner once and kept nowhere. */
 export function newClinic(s: Sodium, name: string, access: Access = 'care_team_and_admins') {
@@ -169,3 +170,26 @@ export async function openLargeRecord(s: Sodium, at: BackboneAt, clinic: string,
   const reads: ReadRange = (from, to) => (from === 0 && to === START - 1 ? Promise.resolve(head) : reader.read(from, to));
   return openChunked(s, key, reads, { clinic, file, record }).catch(() => null);
 }
+
+const filePath = (clinic: string, file: string, rest = '') => `/clinics/${encodeURIComponent(clinic)}/files/${encodeURIComponent(file)}${rest}`;
+
+/**
+ * Deletes a file with everything in it (step 4, "Deleting a file"; the owner or an admin): its records and their bytes, its key's versions, its care team, the patients'
+ * copies of it and the deposits accepted into it. For a care file whose records were copied into a new one (after its 200 key versions), or a patient the clinic no longer
+ * keeps. Nothing brings it back, so a person confirms it first; a write sent to it afterwards answers `404` with `code` `deleted`.
+ */
+export const deleteFile = (at: BackboneAt, clinic: string, file: string) => backboneCall<{ ok: boolean; records: number }>(at, 'DELETE', filePath(clinic, file));
+
+/** A patient's copy of a care file, sealed with `sealCopy` (step 10), by someone who writes the file: Spine makes its id. Takes an `Idempotency-Key`. */
+export const makeCopy = (at: BackboneAt, clinic: string, file: string, sealed: Uint8Array, idempotencyKey?: string) =>
+  backboneCall<{ copy: { id: string; file_id: string; version_id: string; size: number; created_at: string } }>(at, 'POST', filePath(clinic, file, '/copies'), sealed, idempotencyKey ? { 'idempotency-key': idempotencyKey } : {});
+
+/** The next version of a copy, taken only if `replaces` is still its current version (`409` `changed` with the current `version_id` otherwise: read it, apply the change, save again). */
+export const saveCopy = (at: BackboneAt, clinic: string, file: string, copy: string, replaces: string, sealed: Uint8Array) =>
+  backboneCall<{ copy: { id: string; file_id: string; version_id: string; size: number; created_at: string }; version_id?: string }>(at, 'PUT', filePath(clinic, file, `/copies/${encodeURIComponent(copy)}`), sealed, { 'x-replaces': replaces });
+
+/** A care file's copies, for those who open it. */
+export const listCopies = (at: BackboneAt, clinic: string, file: string) => backboneCall<{ copies: Array<Record<string, unknown>> }>(at, 'GET', filePath(clinic, file, '/copies'));
+
+/** Ends a copy with every version: its id reads nothing from then on. */
+export const endCopy = (at: BackboneAt, clinic: string, file: string, copy: string) => backboneCall(at, 'DELETE', filePath(clinic, file, `/copies/${encodeURIComponent(copy)}`));
