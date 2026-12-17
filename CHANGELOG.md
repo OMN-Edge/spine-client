@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0
+
+For Spine's appointment links sealed to the clinic. **Changes an app must make:** a link is for one of the app's backbone clinics, and its address is sealed to that clinic's drop box, so the app's server keeps it only sealed. `appLink(clinic, state, startsAt, endsAt, note)` and `askLink(inbox, clinic, hours, note)` take the clinic's id; `openReply` gives `{ clinic, dropboxVersion, sealedAddress, opens, until }` in place of `address`, and refuses a reply with the address in the open. Keep `sealedAddress` with the appointment and give it to the clinic's people in the app, whose device opens it.
+
+New: `openLinkAddress(sodium, sealedAddress, dropboxKeyPair, server)`, on a reviewer's device, opens the address with the drop box's key pair of the version the reply named and checks it is a share of that Spine. `appLink` may come back with `#error=invalid_request` (not a clinic of this app) or `#error=clinic_unavailable` (its drop box takes nothing now).
+
 ## 0.3.0
 
 For Spine's patient key made on the patient's device. **Changes an app must make:** a patient's key for the copies is no longer made on the app's server. `keyShare`, `forgetKeyShare`, `patientLabel`, `patientHalf` and `patientSeed` are gone, as Spine no longer keeps a half of a patient's key; drop the patient key root from the app's settings.

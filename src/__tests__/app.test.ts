@@ -117,7 +117,7 @@ describe('what the app sends and reads', () => {
     expect(Number(parts.claims.exp) - Number(parts.claims.iat)).toBe(120);
   });
 
-  it('opens a link from the person\'s device only when it is a share of this Spine around the appointment', async () => {
+  it('opens a link from the person\'s device only when it is sealed to a clinic and lies around the appointment, and finds no address', async () => {
     const t = await setUp();
     const s = t.s;
     const reply = (body: unknown) => {
@@ -127,9 +127,14 @@ describe('what the app sends and reads', () => {
     const starts = new Date('2026-12-20T10:00:00Z'), ends = new Date('2026-12-20T11:00:00Z');
     const window = { starts, ends };
     const inbox = toB64(s, t.inboxKey.publicKey);
-    const good = { v: 1, kind: 'link', address: `${URL_}/share/abc`, opens: '2026-12-20T08:00:00Z', until: '2026-12-20T13:00:00Z' };
-    expect(t.app.openReply(reply(good), inbox, window)).toEqual({ address: good.address, opens: '2026-12-20T08:00:00.000Z', until: '2026-12-20T13:00:00.000Z' });
-    expect(t.app.openReply(reply({ ...good, address: 'https://elsewhere.test/share/abc' }), inbox, window)).toBeNull();
+    const dropbox = s.crypto_box_keypair();
+    const sealedAddress = toB64(s, s.crypto_box_seal(s.from_string(`${URL_}/share/abc#key`), dropbox.publicKey));
+    const good = { v: 2, kind: 'link', clinic: 'clinic-0123456789ab', dropbox_version: 2, sealed_address: sealedAddress, opens: '2026-12-20T08:00:00Z', until: '2026-12-20T13:00:00Z' };
+    expect(t.app.openReply(reply(good), inbox, window)).toEqual({ clinic: 'clinic-0123456789ab', dropboxVersion: 2, sealedAddress, opens: '2026-12-20T08:00:00.000Z', until: '2026-12-20T13:00:00.000Z' });
+    // The address in the open is the old form, which Spine no longer sends to an app: refused.
+    expect(t.app.openReply(reply({ v: 1, kind: 'link', address: `${URL_}/share/abc`, opens: good.opens, until: good.until }), inbox, window)).toBeNull();
+    expect(t.app.openReply(reply({ ...good, dropbox_version: 0 }), inbox, window)).toBeNull();
+    expect(t.app.openReply(reply({ ...good, sealed_address: undefined }), inbox, window)).toBeNull();
     expect(t.app.openReply(reply({ ...good, until: '2026-12-25T00:00:00Z' }), inbox, window)).toBeNull();
     expect(t.app.openReply(reply({ v: 1, kind: 'declined' }), inbox, window)).toBe('declined');
     expect(t.app.openReply('not sealed', inbox, window)).toBeNull();

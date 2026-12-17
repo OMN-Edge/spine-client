@@ -299,9 +299,12 @@ export function spineApp(config: AppConfig) {
       return client.send(inbox, 'visit', { visit: { date: visit.date, title: visit.title, ...(visit.note ? { note: visit.note } : {}), files: visitFiles(s, visit.files), ...visit.extra } });
     },
 
-    /** Asks the person, through their inbox, for a link to their records for some hours (step 6); the answer comes back as a reply. */
-    async askLink(inbox: Inbox, hours: number, note: string): Promise<{ id: string; at: string }> {
-      return client.send(inbox, 'link_request', { request: { hours: Math.min(720, Math.max(1, Math.round(hours))), note: note.slice(0, 200) } });
+    /**
+     * Asks the person, through their inbox, for a link to their records for some hours, for one of the app's backbone clinics (step 6): its address comes
+     * back sealed to that clinic's drop box, which only its reviewers open (`openLinkAddress`). The answer comes back as a reply.
+     */
+    async askLink(inbox: Inbox, clinic: string, hours: number, note: string): Promise<{ id: string; at: string }> {
+      return client.send(inbox, 'link_request', { request: { hours: Math.min(720, Math.max(1, Math.round(hours))), note: note.slice(0, 200), clinic } });
     },
 
     /** The replies waiting in the inbox (step 6), each given once and then removed by Spine. */
@@ -311,10 +314,11 @@ export function spineApp(config: AppConfig) {
     },
 
     /**
-     * A reply about a link (steps 5 and 6), opened with the inbox's public key and the app's box key, so it opens only if the person's device made it: the link, checked to be a
-     * share of this Spine around the appointment; that the person declined; or null.
+     * A reply about a link (steps 5 and 6), opened with the inbox's public key and the app's box key, so it opens only if the person's device made it: the clinic it is for,
+     * the drop box's version and the link's address sealed to it (the app's server never has the address: a reviewer of that clinic opens it with `openLinkAddress`), with
+     * its times checked to lie around the appointment; that the person declined; or null.
      */
-    openReply(reply: string, inboxKey: string, window: { starts: Date; ends: Date }): { address: string; opens: string; until: string } | 'declined' | null {
+    openReply(reply: string, inboxKey: string, window: { starts: Date; ends: Date }): { clinic: string; dropboxVersion: number; sealedAddress: string; opens: string; until: string } | 'declined' | null {
       let body: Record<string, unknown>;
       try {
         const bytes = fromB64(s, reply);
@@ -322,21 +326,24 @@ export function spineApp(config: AppConfig) {
         body = JSON.parse(s.to_string(s.crypto_box_open_easy(bytes.slice(n), bytes.slice(0, n), fromB64(s, inboxKey), fromB64(s, config.keys.box.private)))) as Record<string, unknown>;
       } catch { return null; }
       if (body.v === 1 && body.kind === 'declined') return 'declined';
-      const address = typeof body.address === 'string' && body.address.startsWith(`${config.url}/share/`) ? body.address : null;
-      if (body.v !== 1 || body.kind !== 'link' || !address) return null;
+      if (body.v !== 2 || body.kind !== 'link' || typeof body.clinic !== 'string' || !Number.isSafeInteger(body.dropbox_version) || (body.dropbox_version as number) < 1
+        || typeof body.sealed_address !== 'string' || !/^[A-Za-z0-9_-]+$/.test(body.sealed_address)) return null;
       // When it opens (left out when at once) and ends: real times, around this appointment (Spine's two hours either side, and a little slack), never longer.
       const opens = body.opens === undefined ? Date.now() : typeof body.opens === 'string' ? Date.parse(body.opens) : NaN;
       const until = typeof body.until === 'string' ? Date.parse(body.until) : NaN;
       const slack = 3 * 3_600_000;
       if (!Number.isFinite(opens) || !Number.isFinite(until) || until <= opens || opens < window.starts.getTime() - slack || until > window.ends.getTime() + slack) return null;
       if (typeof body.appointment === 'string' && Date.parse(body.appointment) !== window.starts.getTime()) return null;
-      return { address, opens: new Date(opens).toISOString(), until: new Date(until).toISOString() };
+      return { clinic: body.clinic, dropboxVersion: body.dropbox_version as number, sealedAddress: body.sealed_address, opens: new Date(opens).toISOString(), until: new Date(until).toISOString() };
     },
 
-    /** Where to send the person to give a link for an appointment (step 5). */
-    async appLink(state: string, startsAt: string, endsAt: string, note: string): Promise<string> {
+    /**
+     * Where to send the person to give a link for an appointment at one of the app's backbone clinics (step 5). They come back with `#spine_link=<reply>`, or `#error=`
+     * `access_denied`, `invalid_request` (not a clinic of this app) or `clinic_unavailable` (its drop box takes nothing now).
+     */
+    async appLink(clinic: string, state: string, startsAt: string, endsAt: string, note: string): Promise<string> {
       await discover();
-      const q = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.redirectUri, state, starts_at: startsAt, ends_at: endsAt, note: note.slice(0, 200) });
+      const q = new URLSearchParams({ client_id: config.clientId, redirect_uri: config.redirectUri, state, clinic, starts_at: startsAt, ends_at: endsAt, note: note.slice(0, 200) });
       return api(`/app-link?${q}`);
     },
 

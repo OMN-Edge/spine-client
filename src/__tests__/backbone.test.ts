@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fingerprint, keyPair, newCareFile, newClinic, nextVersion, openRecord, openSealedKey, recoveryFromText, recoveryPair, recoveryText, sameCode, sealRecord, sharedFileId,
+  fingerprint, keyPair, newCareFile, newClinic, nextVersion, openLinkAddress, openRecord, openSealedKey, recoveryFromText, recoveryPair, recoveryText, sameCode, sealRecord, sharedFileId,
 } from '../backbone.js';
 import { sodium } from './sodium.js';
+import { fromB64, toB64 } from '../sodium.js';
 
 /** A clinic's keys and records, as the backbone guide makes them, on invented names. */
 describe('a clinic\'s keys', () => {
@@ -74,5 +75,17 @@ describe('a record', () => {
     expect(sharedFileId(s, 'patient-17', k1)).toBe(sharedFileId(s, 'patient-17', k1));
     expect(sharedFileId(s, 'patient-17', k1)).not.toBe(sharedFileId(s, 'patient-17', s.crypto_secretbox_keygen()));
     expect(() => sharedFileId(s, 'patient-17', new Uint8Array(4))).toThrow();
+  });
+});
+
+describe('an appointment link\'s address', () => {
+  it('opens with the clinic\'s drop box key only, and only as a share of this Spine', async () => {
+    const s = await sodium();
+    const dropbox = keyPair(s);
+    const seal = (address: string) => toB64(s, s.crypto_box_seal(s.from_string(address), fromB64(s, dropbox.publicKey)));
+    expect(openLinkAddress(s, seal('https://spine.test/share/abc#key'), dropbox, 'https://spine.test/')).toBe('https://spine.test/share/abc#key');
+    expect(openLinkAddress(s, seal('https://elsewhere.test/share/abc#key'), dropbox, 'https://spine.test')).toBeNull();
+    expect(openLinkAddress(s, seal('https://spine.test/share/abc#key'), keyPair(s), 'https://spine.test')).toBeNull();
+    expect(openLinkAddress(s, 'not sealed', dropbox, 'https://spine.test')).toBeNull();
   });
 });

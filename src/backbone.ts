@@ -23,6 +23,16 @@ export function openSealedKey(s: Sodium, wrapped: string, kp: KeyPair): Uint8Arr
   try { return s.crypto_box_seal_open(fromB64(s, wrapped), fromB64(s, kp.publicKey), fromB64(s, kp.privateKey)); } catch { return null; }
 }
 
+/**
+ * An appointment link's address (Spine's apps guide, step 5), opened on a reviewer's device with the clinic's drop box key pair of the version the reply named:
+ * the address, checked to be a share of the Spine at `server`, or null.
+ */
+export function openLinkAddress(s: Sodium, sealedAddress: string, dropbox: KeyPair, server: string): string | null {
+  let address: string;
+  try { address = s.to_string(s.crypto_box_seal_open(fromB64(s, sealedAddress), fromB64(s, dropbox.publicKey), fromB64(s, dropbox.privateKey))); } catch { return null; }
+  return address.startsWith(`${server.replace(/\/+$/, '')}/share/`) ? address : null;
+}
+
 /** The recovery key's own key pair, `crypto_box_seed_keypair(R)`: `R` alone brings it back on a new device. */
 export function recoveryPair(s: Sodium, r: Uint8Array): KeyPair {
   const k = s.crypto_box_seed_keypair(r);
