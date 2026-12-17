@@ -4,7 +4,7 @@
  */
 export { toB64, fromB64, type Sodium } from './sodium.js';
 export {
-  spineApp, assertion, openSealedPart, sealEnvelope, visitFiles, jwtParts, usableEmail, SpineError,
+  spineApp, assertion, openSealedPart, sealEnvelope, visitFiles, jwtParts, usableEmail, pageKeyMessage, signPageKey, copyKeyProved, SpineError,
   type SpineApp, type AppConfig, type SealedPart, type SignedIn, type SpineEvent, type Inbox, type VisitFile,
 } from './app.js';
 export {
@@ -12,7 +12,7 @@ export {
   backboneCall, recordReader, openLargeRecord, deleteFile, makeCopy, saveCopy, listCopies, endCopy, type KeyPair, type Access, type BackboneAt,
 } from './backbone.js';
 export {
-  patientLabel, patientHalf, patientSeed, patientKeyPair, sealCopy, openCopy, readCopy, copyVersions, readCopyVersion, type CopyPlace, type CopyAt,
+  pageKeyPair, openPageSealed, patientKeyPair, sealCopy, openCopy, readCopy, copyVersions, readCopyVersion, type CopyPlace, type CopyAt,
 } from './patient.js';
 export {
   CHUNK, START, MAX_BYTES, MAX_STUDY, bigKey, chunkRange, chunksOf, sealedSize, sealHead, sealChunk, openHead, openChunk, openFile, sealFile, sealedSource, studySource, contentHash,

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.0
+
+For Spine's patient key made on the patient's device. **Changes an app must make:** a patient's key for the copies is no longer made on the app's server. `keyShare`, `forgetKeyShare`, `patientLabel`, `patientHalf` and `patientSeed` are gone, as Spine no longer keeps a half of a patient's key; drop the patient key root from the app's settings.
+
+New: `finish` gives `copyKey` at every approval (the public half of the patient's key for the app's copies and its version, for the care team to seal to: keep it with `sub` and take a new one only with a higher version), after checking the device's proof that it holds the key (`copyKeyProved`), so nobody who only knows a patient's public half can have it kept under their own sign-in. `start({ pageKey, copyKey, prompt: 'unlock' })` sends the key the app's page made for the sign-in, signed with the app's signing key for the signed-in patient's copy key (`page_key_sig`, `signPageKey`, `pageKeyMessage`); without `copyKey`, before the app knows the patient, the signature is unbound and Spine takes it only at a first approval. `finish(code, verifier, nonce, pageKey)` gives `pageSealed`, the seed sealed to that page, and refuses one sealed to another. In the page: `pageKeyPair` and `openPageSealed`.
+
 ## 0.2.0
 
 For Spine's patient copies and anonymous uploads. **Changes an app must make:** `depositSession` now takes the clinic's id and is asked by the app's server with an assertion of its own key, as Spine now requires: it names no patient and needs no sign-in with `upload` (0.1.x sent the person's access token, which Spine refuses now). `Access` no longer has `everyone`, which Spine refuses: every patient has a care file.

@@ -30,6 +30,8 @@ export interface SealedPart {
   nonce: string | null;
   profile?: { name: string; born: string };
   inbox?: { v: 1; server: string; inbox: string; key: string; token: string };
+  /** The public half of the patient's key for the app's copies of their chart, its version, and the page key the seed was sealed to (the backbone guide, step 10). */
+  copy_key?: { public_key: string; version: number; proof: string; page_key?: string };
 }
 
 export interface SignedIn {
@@ -42,6 +44,13 @@ export interface SignedIn {
   sealed: SealedPart | null;
   /** What Spine says of the email, when the person allowed it: the address and whether Spine has verified it. */
   email: { address: string; verified: boolean } | null;
+  /**
+   * The patient's key for the app's copies, its public half and version, given at every approval: for the care team to seal to, and to sign page keys for this patient
+   * (`start({ pageKey, copyKey })`). Keep it with `sub` and take a new one only with a higher version. Null from a sign-in with no window (the last one kept stands).
+   * `pageSealed`: with a page key, the seed sealed to the page's key, to pass to the page unopened (`openPageSealed` opens it there); null otherwise.
+   */
+  copyKey: { publicKey: string; version: number } | null;
+  pageSealed: string | null;
 }
 
 /** One thing that happened, as step 8 tells it. */
@@ -97,6 +106,35 @@ export function assertion(s: Sodium, clientId: string, audience: string, signPri
   const part = (o: unknown) => toB64(s, s.from_string(JSON.stringify(o)));
   const head = `${part({ alg: 'EdDSA', typ: 'JWT' })}.${part({ iss: clientId, sub: clientId, aud: audience, iat: now, exp: now + ASSERTION_S, jti: random(s, 18) })}`;
   return `${head}.${toB64(s, s.crypto_sign_detached(s.from_string(head), fromB64(s, signPrivate)))}`;
+}
+
+/**
+ * What the app's server signs for its page's key (the backbone guide, step 10): the app, the return address, the page's key and the sign-in's challenge, one to a line, and
+ * the signed-in patient's key for the copies with its version (`v2`). The patient's device takes it only for its own key, so a signature given to whoever opens the app's
+ * page as someone else opens nothing of this patient's. Without a copy key (`v1`, before the app knows the patient) it is taken only at a first approval, in Spine's window.
+ */
+export const pageKeyMessage = (o: { clientId: string; redirectUri: string; pageKey: string; codeChallenge: string; copyKey?: { publicKey: string; version: number } }): string =>
+  o.copyKey
+    ? `spine-page-key:v2\n${o.clientId}\n${o.redirectUri}\n${o.pageKey}\n${o.codeChallenge}\n${o.copyKey.publicKey}\n${o.copyKey.version}`
+    : `spine-page-key:v1\n${o.clientId}\n${o.redirectUri}\n${o.pageKey}\n${o.codeChallenge}`;
+
+/** The app's signature of its page's key for a sign-in (`page_key_sig`), with its signing key: the patient's device checks it against the key it pinned for the app. */
+export function signPageKey(s: Sodium, o: { clientId: string; redirectUri: string; pageKey: string; codeChallenge: string; copyKey?: { publicKey: string; version: number } }, signPrivate: string): string {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(o.pageKey)) throw new SpineError('a page key is 32 bytes in base64url');
+  if (o.copyKey && (!/^[A-Za-z0-9_-]{43}$/.test(o.copyKey.publicKey) || !Number.isSafeInteger(o.copyKey.version) || o.copyKey.version < 1)) throw new SpineError('a copy key is 32 bytes in base64url, with a version from 1');
+  return toB64(s, s.crypto_sign_detached(s.from_string(pageKeyMessage(o)), fromB64(s, signPrivate)));
+}
+
+/**
+ * Whether the device that told the key for the copies holds its private half: its proof opens, from that key to the app's box key, as `spine-copy-key:v1`, the app, the
+ * version and this sign-in's nonce, so a proof kept from another sign-in does not open as this one's.
+ */
+export function copyKeyProved(s: Sodium, copy: { public_key: string; version: number; proof?: string }, clientId: string, boxPrivate: string, nonce: string | null): boolean {
+  try {
+    const all = fromB64(s, copy.proof ?? '');
+    const n = s.crypto_box_NONCEBYTES;
+    return s.to_string(s.crypto_box_open_easy(all.slice(n), all.slice(0, n), fromB64(s, copy.public_key), fromB64(s, boxPrivate))) === `spine-copy-key:v1\n${clientId}\n${copy.version}\n${nonce ?? ''}`;
+  } catch { return false; }
 }
 
 /** What the person's device sealed (step 2), opened with the app's box key: it must name this app and this sign-in's nonce, or it is refused. */
@@ -167,7 +205,6 @@ export function spineApp(config: AppConfig) {
     const proof = assertion(s, config.clientId, `${d.issuer}${path}`, config.keys.sign.private);
     return json(await fetchFn(api(path), { method: 'POST', headers: { ...bearer(proof), 'content-type': 'application/json' }, body: JSON.stringify(body) }), what);
   };
-  const label = (l: string) => { if (!/^[A-Za-z0-9_-]{16,128}$/.test(l)) throw new SpineError('a label is 16 to 128 characters of A-Za-z0-9_-'); return l; };
 
   const client = {
     issuer: config.url,
@@ -175,20 +212,29 @@ export function spineApp(config: AppConfig) {
     /**
      * Where to send the person to sign in, and what to keep until they come back (step 2). `scope` is what is asked, e.g. `['openid', 'email', 'profile', 'visits']`; ask
      * everything the app will need in one approval, since a later approval with less replaces it. `prompt: 'none'` asks without Spine's window ("Signing in again without the
-     * window"): a code at once, or an error, for scopes that need nothing sealed.
+     * window"): a code at once, or an error, for scopes that need nothing sealed. `pageKey` is the public half of a key pair the app's page made for this sign-in
+     * (`pageKeyPair`), when the page will show the patient their copies: it is sent signed with the app's key, and the patient's device seals the key for the copies to it.
+     * `copyKey` is the signed-in patient's key the app keeps (`SignedIn.copyKey`): give it whenever the app knows the patient, since a patient who allowed the app before
+     * takes a page key only signed for their own key. `prompt: 'unlock'` with both asks for that key alone, with no window (the backbone guide, step 10).
      */
-    async start(o: { scope: readonly string[]; prompt?: 'none' }): Promise<{ url: string; state: string; verifier: string; nonce: string }> {
+    async start(o: { scope: readonly string[]; prompt?: 'none' | 'unlock'; pageKey?: string; copyKey?: { publicKey: string; version: number } }): Promise<{ url: string; state: string; verifier: string; nonce: string }> {
       const d = await discover();
       const state = random(s, 24), nonce = random(s, 24), verifier = random(s, 48);
+      if (o.prompt === 'unlock' && (!o.pageKey || !o.copyKey)) throw new SpineError('prompt=unlock asks for the key of a page, for a patient the app knows: give its page key and the patient\'s copy key');
+      const challenge = await sha256(s, verifier);
+      const page: Record<string, string> = o.pageKey ? { page_key: o.pageKey, page_key_sig: signPageKey(s, { clientId: config.clientId, redirectUri: config.redirectUri, pageKey: o.pageKey, codeChallenge: challenge, ...(o.copyKey ? { copyKey: o.copyKey } : {}) }, config.keys.sign.private) } : {};
       const q = new URLSearchParams({
         response_type: 'code', client_id: config.clientId, redirect_uri: config.redirectUri, scope: o.scope.join(' '), state, nonce, ...(o.prompt ? { prompt: o.prompt } : {}),
-        code_challenge: await sha256(s, verifier), code_challenge_method: 'S256',
+        code_challenge: challenge, code_challenge_method: 'S256', ...page,
       });
       return { url: `${d.authorization_endpoint}?${q}`, state, verifier, nonce };
     },
 
-    /** The code for tokens, the ID token checked with Spine's key, and what the person's device sealed opened and checked. */
-    async finish(code: string, verifier: string, nonce: string): Promise<SignedIn> {
+    /**
+     * The code for tokens, the ID token checked with Spine's key, and what the person's device sealed opened and checked. Give the page key the sign-in was started with:
+     * the key for the copies is taken only when the device sealed it to that page.
+     */
+    async finish(code: string, verifier: string, nonce: string, pageKey?: string): Promise<SignedIn> {
       const d = await discover();
       const form = new URLSearchParams({ grant_type: 'authorization_code', code, client_id: config.clientId, redirect_uri: config.redirectUri, code_verifier: verifier });
       if (config.clientSecret) form.set('client_secret', config.clientSecret);
@@ -196,7 +242,21 @@ export function spineApp(config: AppConfig) {
       const claims = await client.checkIdToken(String(tokens.id_token ?? ''), nonce);
       const sealed = typeof tokens.spine_sealed === 'string' ? openSealedPart(s, tokens.spine_sealed, config.keys.box.private, config.clientId, nonce) : null;
       const email = usableEmail(claims.email) ? { address: claims.email, verified: claims.email_verified === true } : null;
-      return { sub: claims.sub as string, scope: String(tokens.scope ?? '').split(' ').filter(Boolean), accessToken: typeof tokens.access_token === 'string' ? tokens.access_token : null, fromKey: sealed?.from ?? null, sealed: sealed?.part ?? null, email };
+      // The key for the copies, only as the device sealed it to the page this sign-in was started with, and only with the seed for that page beside it.
+      const copy = sealed?.part.copy_key;
+      const pageSealed = typeof tokens.spine_page_sealed === 'string' ? tokens.spine_page_sealed : null;
+      if (copy && (typeof copy.public_key !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(copy.public_key) || !Number.isSafeInteger(copy.version) || copy.version < 1)) throw new SpineError('the key for the copies is not one');
+      // Kept for this patient only when their device proved it holds the key: knowing a patient's public half (the care team does) is not enough to make the proof.
+      if (copy && !copyKeyProved(s, copy, config.clientId, config.keys.box.private, nonce)) throw new SpineError('the key for the copies came without proof that the device holds it');
+      // The seed only as the device sealed it to the page this sign-in was started with.
+      if (copy && (copy.page_key !== undefined || pageSealed !== null) && (!pageKey || copy.page_key !== pageKey || !pageSealed)) {
+        throw new SpineError('the key for the copies was not sealed to this sign-in\'s page');
+      }
+      return {
+        sub: claims.sub as string, scope: String(tokens.scope ?? '').split(' ').filter(Boolean), accessToken: typeof tokens.access_token === 'string' ? tokens.access_token : null,
+        // The proof is for this sign-in and checked: it is not handed on, so nothing the app keeps holds one.
+        fromKey: sealed?.from ?? null, sealed: sealed ? (copy ? { ...sealed.part, copy_key: { public_key: copy.public_key, version: copy.version, proof: '', ...(copy.page_key ? { page_key: copy.page_key } : {}) } } : sealed.part) : null, email, copyKey: copy ? { publicKey: copy.public_key, version: copy.version } : null, pageSealed: copy?.page_key ? pageSealed : null,
+      };
     },
 
     /** An ID token: EdDSA only, signed with a key Spine publishes, for this app, from this Spine, not expired, with the nonce sent. */
@@ -340,21 +400,6 @@ export function spineApp(config: AppConfig) {
      */
     async depositSession(clinic: string): Promise<{ session: string; expires_at: string }> {
       return sessionOf(await asServer('/api/backbone/deposits/sessions', { clinic }, 'deposit session'), 'deposit session');
-    },
-
-    /**
-     * Spine's half of a patient's key (the backbone guide, step 11), under a label the app made (`patientLabel`): made the first time (`made`), the same every time after.
-     * Asked at each of the patient's sign-ins and never kept. `403 address` when the app named its server's addresses and this request came from another.
-     */
-    async keyShare(l: string): Promise<{ share: string; made: boolean }> {
-      const body = await asServer('/api/backbone/key-shares', { label: label(l) }, 'key share');
-      if (typeof body.share !== 'string') throw new SpineError('key share: not in the guide\'s form');
-      return { share: body.share, made: body.made === true };
-    },
-
-    /** Forgets Spine's half under a label: whatever was sealed to the key it made cannot be opened again, by anyone. False when there was none. */
-    async forgetKeyShare(l: string): Promise<boolean> {
-      return (await asServer('/api/backbone/key-shares/forget', { label: label(l) }, 'forget key share')).forgotten === true;
     },
   };
   return client;

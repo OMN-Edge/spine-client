@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { jwtParts, spineApp, usableEmail, type AppConfig } from '../app.js';
+import { copyKeyProved, jwtParts, pageKeyMessage, spineApp, usableEmail, type AppConfig } from '../app.js';
+import { openPageSealed, pageKeyPair } from '../patient.js';
 import { fromB64, toB64 } from '../sodium.js';
 import { sodium } from './sodium.js';
 
@@ -9,7 +10,7 @@ import { sodium } from './sodium.js';
  */
 const URL_ = 'https://spine.test';
 
-async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other'; email?: string } = {}) {
+async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other'; email?: string; copy?: { pageKey?: string; sealedTo?: string; seed: Uint8Array; claimOnly?: boolean } } = {}) {
   const s = await sodium();
   const spineKey = s.crypto_sign_keypair();
   const otherKey = s.crypto_sign_keypair();
@@ -29,7 +30,13 @@ async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other'; ema
     return `${head}.${toB64(s, s.crypto_sign_detached(s.from_string(head), (o.signWith === 'other' ? otherKey : spineKey).privateKey))}`;
   };
   const sealedPart = () => {
-    const part = { v: 1, client_id: 'app-1', nonce, inbox: { v: 1, server: URL_, inbox: 'in-1', key: toB64(s, inboxKey.publicKey), token: 'tok-1' } };
+    const proofOf = (seed: Uint8Array, version: number) => {
+      const pair = s.crypto_box_seed_keypair(seed);
+      const n2 = s.randombytes_buf(s.crypto_box_NONCEBYTES);
+      return toB64(s, new Uint8Array([...n2, ...s.crypto_box_easy(s.from_string(`spine-copy-key:v1\napp-1\n${version}\n${nonce}`), n2, appBox.publicKey, pair.privateKey)]));
+    };
+    const copy = o.copy ? { copy_key: { public_key: toB64(s, s.crypto_box_seed_keypair(o.copy.seed).publicKey), version: 2, proof: o.copy.claimOnly ? proofOf(s.randombytes_buf(32), 2) : proofOf(o.copy.seed, 2), ...(o.copy.pageKey ? { page_key: o.copy.pageKey } : {}) } } : {};
+    const part = { v: 1, client_id: 'app-1', nonce, inbox: { v: 1, server: URL_, inbox: 'in-1', key: toB64(s, inboxKey.publicKey), token: 'tok-1' }, ...copy };
     const n = s.randombytes_buf(s.crypto_box_NONCEBYTES);
     const box = new Uint8Array([...n, ...s.crypto_box_easy(s.from_string(JSON.stringify(part)), n, appBox.publicKey, person.privateKey)]);
     return toB64(s, s.from_string(JSON.stringify({ v: 1, from: toB64(s, person.publicKey), box: toB64(s, box) })));
@@ -43,11 +50,10 @@ async function setUp(o: { issuer?: string; aud?: string; signWith?: 'other'; ema
     if (u.pathname === '/token') return answer({
       id_token: jwt({ iss: URL_, aud: o.aud ?? 'app-1', sub: 'person-1', nonce, exp: Math.floor(Date.now() / 1000) + 300, email: o.email ?? 'ana@example.test', email_verified: true }),
       access_token: 'at-1', scope: 'openid email visits', spine_sealed: sealedPart(),
+      spine_page_sealed: o.copy?.pageKey ? toB64(s, s.crypto_box_seal(o.copy.seed, fromB64(s, o.copy.sealedTo ?? o.copy.pageKey))) : null,
     });
     if (u.pathname === '/api/inbox/in-1/deliveries') return answer({ id: 'd-1', at: '2026-12-14T10:00:00Z' }, 201);
     if (u.pathname === '/api/backbone/deposits/sessions') return answer({ session: 'ds-1', expires_at: '2026-12-16T12:00:00Z', clinic: { id: 'c-1' } }, 201);
-    if (u.pathname === '/api/backbone/key-shares') return answer({ share: toB64(s, new Uint8Array(32).fill(7)), made: true });
-    if (u.pathname === '/api/backbone/key-shares/forget') return answer({ forgotten: true });
     if (u.pathname === '/api/apps/events') return answer({ events: [{ id: 'e1', kind: 'taken', sub: 'person-1', inbox: 'in-1', at: '2026-12-14T10:00:00Z' }], next: 'e1', more: false });
     return answer({ error: 'not here' }, 404);
   }) as unknown as typeof fetch;
@@ -178,19 +184,100 @@ describe('what only the app\'s server asks', () => {
     const p = proved(t, '/api/backbone/deposits/sessions');
     expect(p).toEqual({ ok: true, aud: `${URL_}/api/backbone/deposits/sessions`, body: { clinic: 'c-1' } });
   });
+});
 
-  it('asks for Spine\'s half of a patient\'s key and forgets it, each with an assertion for its own route', async () => {
+describe('the key for the app\'s copies of a patient\'s chart', () => {
+  it('sends the page\'s key signed with the app\'s key for this sign-in, as the patient\'s device checks it', async () => {
     const t = await setUp();
-    expect(await t.app.keyShare('a'.repeat(43))).toEqual({ share: toB64(t.s, new Uint8Array(32).fill(7)), made: true });
-    expect(proved(t, '/api/backbone/key-shares')).toEqual({ ok: true, aud: `${URL_}/api/backbone/key-shares`, body: { label: 'a'.repeat(43) } });
-    expect(await t.app.forgetKeyShare('a'.repeat(43))).toBe(true);
-    expect(proved(t, '/api/backbone/key-shares/forget').aud).toBe(`${URL_}/api/backbone/key-shares/forget`);
+    const page = pageKeyPair(t.s);
+    const copyKey = { publicKey: toB64(t.s, t.s.crypto_box_keypair().publicKey), version: 3 };
+    const started = await t.app.start({ scope: ['openid'], prompt: 'unlock', pageKey: page.publicKey, copyKey });
+    const q = new URL(started.url).searchParams;
+    expect(q.get('page_key')).toBe(page.publicKey);
+    expect(q.get('prompt')).toBe('unlock');
+    const signed = pageKeyMessage({ clientId: 'app-1', redirectUri: 'https://app.test/back', pageKey: page.publicKey, codeChallenge: q.get('code_challenge')!, copyKey });
+    expect(signed).toBe(`spine-page-key:v2\napp-1\nhttps://app.test/back\n${page.publicKey}\n${q.get('code_challenge')}\n${copyKey.publicKey}\n3`);
+    expect(t.s.crypto_sign_verify_detached(fromB64(t.s, q.get('page_key_sig')!), t.s.from_string(signed), t.appSign.publicKey)).toBe(true);
+    // Before the app knows the patient: unbound, which Spine takes only at a first approval.
+    const first = new URL((await t.app.start({ scope: ['openid'], pageKey: page.publicKey })).url).searchParams;
+    const unbound = `spine-page-key:v1\napp-1\nhttps://app.test/back\n${page.publicKey}\n${first.get('code_challenge')}`;
+    expect(t.s.crypto_sign_verify_detached(fromB64(t.s, first.get('page_key_sig')!), t.s.from_string(unbound), t.appSign.publicKey)).toBe(true);
+    await expect(t.app.start({ scope: ['openid'], prompt: 'unlock' })).rejects.toThrow(/page key/);
+    await expect(t.app.start({ scope: ['openid'], prompt: 'unlock', pageKey: page.publicKey })).rejects.toThrow(/copy key/);
+    await expect(t.app.start({ scope: ['openid'], pageKey: page.publicKey, copyKey: { publicKey: 'short', version: 1 } })).rejects.toThrow(/copy key/);
+    await expect(t.app.start({ scope: ['openid'], pageKey: 'short' })).rejects.toThrow(/32 bytes/);
+    expect(new URL((await t.app.start({ scope: ['openid'] })).url).searchParams.has('page_key')).toBe(false);
   });
 
-  it('sends no label Spine would refuse', async () => {
-    const t = await setUp();
-    await expect(t.app.keyShare('short')).rejects.toThrow(/16 to 128/);
-    await expect(t.app.keyShare('a'.repeat(42) + '/')).rejects.toThrow(/16 to 128/);
-    expect(t.calls.some(c => c.url.includes('key-shares'))).toBe(false);
+  it('gives the key\'s public half and the seed for the page, which opens it as the patient\'s key', async () => {
+    const s = await sodium();
+    const page = pageKeyPair(s);
+    const seed = s.randombytes_buf(32);
+    const t = await setUp({ copy: { pageKey: page.publicKey, seed } });
+    const started = await t.app.start({ scope: ['openid'], pageKey: page.publicKey });
+    t.setNonce(started.nonce);
+    const signedIn = await t.app.finish('code-1', started.verifier, started.nonce, page.publicKey);
+    expect(signedIn.copyKey).toEqual({ publicKey: toB64(s, s.crypto_box_seed_keypair(seed).publicKey), version: 2 });
+    expect(openPageSealed(s, signedIn.pageSealed!, page).publicKey).toBe(signedIn.copyKey!.publicKey);
+    expect(() => openPageSealed(s, signedIn.pageSealed!, pageKeyPair(s))).toThrow(/does not open/);
+  });
+
+  it('refuses a key for the copies its device did not prove it holds: a patient\'s public half claimed by someone who knows it', async () => {
+    const s = await sodium();
+    const t = await setUp({ copy: { seed: s.randombytes_buf(32), claimOnly: true } });
+    const started = await t.app.start({ scope: ['openid'] });
+    t.setNonce(started.nonce);
+    await expect(t.app.finish('code-1', started.verifier, started.nonce)).rejects.toThrow(/without proof/);
+  });
+
+  it('refuses a proof made for another sign-in, and hands no proof on', async () => {
+    const s = await sodium();
+    const seed = s.randombytes_buf(32);
+    const t = await setUp({ copy: { seed } });
+    const started = await t.app.start({ scope: ['openid'] });
+    t.setNonce(started.nonce);
+    const signedIn = await t.app.finish('code-1', started.verifier, started.nonce);
+    expect(signedIn.sealed?.copy_key?.proof).toBe('');
+    // The stand-in seals the proof with the nonce it holds; finished with another nonce, the proof (and the part) are refused.
+    const replay = await setUp({ copy: { seed } });
+    const again = await replay.app.start({ scope: ['openid'] });
+    replay.setNonce('another-sign-in');
+    await expect(replay.app.finish('code-1', again.verifier, again.nonce)).rejects.toThrow();
+  });
+
+  it('checks a proof against the app, the version and this sign-in\'s nonce', async () => {
+    const s = await sodium();
+    const copy = s.crypto_box_keypair(), box = s.crypto_box_keypair();
+    const proof = (text: string) => { const n = s.randombytes_buf(s.crypto_box_NONCEBYTES); return toB64(s, new Uint8Array([...n, ...s.crypto_box_easy(s.from_string(text), n, box.publicKey, copy.privateKey)])); };
+    const c = { public_key: toB64(s, copy.publicKey), version: 1, proof: proof('spine-copy-key:v1\napp-1\n1\nn-1') };
+    expect(copyKeyProved(s, c, 'app-1', toB64(s, box.privateKey), 'n-1')).toBe(true);
+    expect(copyKeyProved(s, c, 'app-1', toB64(s, box.privateKey), 'n-2')).toBe(false);
+    expect(copyKeyProved(s, c, 'app-2', toB64(s, box.privateKey), 'n-1')).toBe(false);
+    expect(copyKeyProved(s, { ...c, version: 2 }, 'app-1', toB64(s, box.privateKey), 'n-1')).toBe(false);
+    expect(copyKeyProved(s, { ...c, public_key: toB64(s, s.crypto_box_keypair().publicKey) }, 'app-1', toB64(s, box.privateKey), 'n-1')).toBe(false);
+  });
+
+  it('refuses a key sealed to another page, or a sign-in finished without the page key it was started with', async () => {
+    const s = await sodium();
+    const page = pageKeyPair(s), other = pageKeyPair(s);
+    const seed = s.randombytes_buf(32);
+    const t = await setUp({ copy: { pageKey: other.publicKey, seed } });
+    const started = await t.app.start({ scope: ['openid'], pageKey: page.publicKey });
+    t.setNonce(started.nonce);
+    await expect(t.app.finish('code-1', started.verifier, started.nonce, page.publicKey)).rejects.toThrow(/this sign-in's page/);
+    await expect(t.app.finish('code-1', started.verifier, started.nonce)).rejects.toThrow(/this sign-in's page/);
+  });
+
+  it('gives the key\'s public half at every approval, with no seed when no page key was sent, and none when the device sealed nothing', async () => {
+    const s = await sodium();
+    const seed = s.randombytes_buf(32);
+    const t = await setUp({ copy: { seed } });
+    const started = await t.app.start({ scope: ['openid'] });
+    t.setNonce(started.nonce);
+    expect(await t.app.finish('code-1', started.verifier, started.nonce)).toMatchObject({ copyKey: { publicKey: toB64(s, s.crypto_box_seed_keypair(seed).publicKey), version: 2 }, pageSealed: null });
+    const none = await setUp();
+    const again = await none.app.start({ scope: ['openid'] });
+    none.setNonce(again.nonce);
+    expect(await none.app.finish('code-1', again.verifier, again.nonce)).toMatchObject({ copyKey: null, pageSealed: null });
   });
 });

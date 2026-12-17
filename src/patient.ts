@@ -2,33 +2,27 @@ import { fromB64, toB64, type Sodium } from './sodium.js';
 import type { KeyPair } from './backbone.js';
 
 /**
- * A patient's key and their copy of a care file (Spine's backbone guide, `docs/clinic-backbone.md`, steps 10 and 11): what the app's server makes for a patient who signs in
- * with no key of their own, what the care team's devices seal to it, and what the patient's browser reads with no session. Every byte string is base64url without padding.
+ * A patient's key and their copy of a care file (Spine's backbone guide, `docs/clinic-backbone.md`, step 10): the key the patient's device makes and seals to the app's page,
+ * what the care team's devices seal to it, and what the patient's page reads with no session. Every byte string is base64url without padding.
  */
 
 const text = (s: Sodium, x: string) => s.from_string(x);
-const rootOf = (root: Uint8Array) => { if (root.length !== 32) throw new Error('the patient key root is 32 bytes'); return root; };
-const versionOf = (n: number) => { if (!Number.isInteger(n) || n < 1) throw new Error('the root\'s version is a whole number from 1'); return n; };
 
-/** The label Spine keeps its half under (step 11): it names nobody to Spine, and the app keeps nothing to find it again, since it makes it again. 43 characters. */
-export const patientLabel = (s: Sodium, root: Uint8Array, n: number, patient: string) =>
-  toB64(s, s.crypto_generichash(32, text(s, `spine-patient-label:v${versionOf(n)}:${patient}`), rootOf(root)));
-
-/** The app's half of a patient's key (step 11), from its root: never sent anywhere, never kept. */
-export const patientHalf = (s: Sodium, root: Uint8Array, n: number, patient: string) =>
-  s.crypto_generichash(32, text(s, `spine-patient-half:v${versionOf(n)}:${patient}`), rootOf(root));
-
-/**
- * The seed of a patient's key from the two halves (step 11), and the key pair it makes: the same every time, on every device. The app keeps the public half for the care team
- * and gives the seed to the patient's signed-in page in the answer to a request (never in an address), then forgets it.
- */
-export function patientSeed(s: Sodium, half: Uint8Array, share: string): Uint8Array {
-  const spine = fromB64(s, share);
-  if (half.length !== 32 || spine.length !== 32) throw new Error('each half of a patient\'s key is 32 bytes');
-  const both = new Uint8Array(64);
-  both.set(half); both.set(spine, 32);
-  return s.crypto_generichash(32, text(s, 'spine-patient-key'), both);
+/** The key pair the app's page makes for one sign-in: its public half goes in the request as the page key (`start({ pageKey })`), its private half stays in the page. */
+export function pageKeyPair(s: Sodium): KeyPair {
+  const k = s.crypto_box_keypair();
+  return { publicKey: toB64(s, k.publicKey), privateKey: toB64(s, k.privateKey) };
 }
+
+/** In the page: the seed the patient's device sealed to it (`pageSealed`), opened with the page's key pair, as the patient's key pair. Kept in memory for the visit, never stored. */
+export function openPageSealed(s: Sodium, pageSealed: string, page: KeyPair): KeyPair {
+  let seed: Uint8Array;
+  try { seed = s.crypto_box_seal_open(fromB64(s, pageSealed), fromB64(s, page.publicKey), fromB64(s, page.privateKey)); } catch { throw new Error('the key for the copies does not open with this page\'s key'); }
+  if (seed.length !== 32) throw new Error('the key for the copies is not one');
+  try { return patientKeyPair(s, seed); } finally { seed.fill(0); }
+}
+
+/** The patient's key pair from its 32-byte seed: the same every time. */
 export function patientKeyPair(s: Sodium, seed: Uint8Array): KeyPair {
   const k = s.crypto_box_seed_keypair(seed);
   return { publicKey: toB64(s, k.publicKey), privateKey: toB64(s, k.privateKey) };

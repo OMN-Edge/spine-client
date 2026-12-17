@@ -1,35 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { copyVersions, openCopy, patientHalf, patientKeyPair, patientLabel, patientSeed, readCopy, readCopyVersion, sealCopy } from '../patient.js';
+import { copyVersions, openCopy, openPageSealed, pageKeyPair, patientKeyPair, readCopy, readCopyVersion, sealCopy } from '../patient.js';
 import { keyPair } from '../backbone.js';
 import { toB64 } from '../sodium.js';
 import { sodium } from './sodium.js';
 
-/** A patient's key made of two halves, and their copy of a care file, on invented ids and keys. */
+/** A patient's key as the page gets it, and their copy of a care file, on invented ids and keys. */
 describe('a patient\'s key', () => {
-  it('is the same from the same root, patient and share, and another for another patient, root version or share', async () => {
+  it('is the same from the same seed, and opens in the page only with the page\'s key', async () => {
     const s = await sodium();
-    const root = new Uint8Array(32).fill(3), share = toB64(s, new Uint8Array(32).fill(9));
-    const key = (n: number, patient: string, sh = share) => patientKeyPair(s, patientSeed(s, patientHalf(s, root, n, patient), sh)).publicKey;
-    expect(key(1, 'patient-0042')).toBe(key(1, 'patient-0042'));
-    expect(new Set([key(1, 'patient-0042'), key(1, 'patient-0043'), key(2, 'patient-0042'), key(1, 'patient-0042', toB64(s, new Uint8Array(32).fill(8)))]).size).toBe(4);
-    expect(patientLabel(s, root, 1, 'patient-0042')).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    expect(patientLabel(s, root, 1, 'patient-0042')).not.toBe(patientLabel(s, root, 2, 'patient-0042'));
-  });
-
-  it('is made as Spine\'s guide writes it: keyed BLAKE2b of the named texts, the two halves as the key', async () => {
-    const s = await sodium();
-    const root = new Uint8Array(32).fill(5), spine = new Uint8Array(32).fill(6);
-    const half = s.crypto_generichash(32, s.from_string('spine-patient-half:v1:patient-0042'), root);
-    expect(patientHalf(s, root, 1, 'patient-0042')).toEqual(half);
-    expect(patientLabel(s, root, 1, 'patient-0042')).toBe(toB64(s, s.crypto_generichash(32, s.from_string('spine-patient-label:v1:patient-0042'), root)));
-    expect(patientSeed(s, half, toB64(s, spine))).toEqual(s.crypto_generichash(32, s.from_string('spine-patient-key'), new Uint8Array([...half, ...spine])));
-  });
-
-  it('refuses a root, a half or a share of the wrong size, and a version that is not a whole number from 1', async () => {
-    const s = await sodium();
-    expect(() => patientHalf(s, new Uint8Array(16), 1, 'p')).toThrow(/32 bytes/);
-    expect(() => patientLabel(s, new Uint8Array(32), 0, 'p')).toThrow(/version/);
-    expect(() => patientSeed(s, new Uint8Array(32), toB64(s, new Uint8Array(31)))).toThrow(/32 bytes/);
+    const seed = new Uint8Array(32).fill(3);
+    expect(patientKeyPair(s, seed)).toEqual(patientKeyPair(s, seed));
+    const page = pageKeyPair(s);
+    const sealed = toB64(s, s.crypto_box_seal(seed, s.from_base64(page.publicKey, s.base64_variants.URLSAFE_NO_PADDING)));
+    expect(openPageSealed(s, sealed, page)).toEqual(patientKeyPair(s, seed));
+    expect(() => openPageSealed(s, sealed, pageKeyPair(s))).toThrow(/does not open/);
+    const short = toB64(s, s.crypto_box_seal(new Uint8Array(31), s.from_base64(page.publicKey, s.base64_variants.URLSAFE_NO_PADDING)));
+    expect(() => openPageSealed(s, short, page)).toThrow(/not one/);
   });
 });
 
