@@ -188,6 +188,10 @@ export async function openLargeRecord(s: Sodium, at: BackboneAt, clinic: string,
 
 const filePath = (clinic: string, file: string, rest = '') => `/clinics/${encodeURIComponent(clinic)}/files/${encodeURIComponent(file)}${rest}`;
 
+/** A member's role changed in place (step 5), by the owner or an admin: the new role, or Spine's refusal (`same_role`, `not_found`, `invalid`, `changed`). */
+export const setRole = (at: BackboneAt, clinic: string, member: string, role: 'admin' | 'doctor' | 'desk') =>
+  backboneCall<{ ok: boolean; role: string }>(at, 'PUT', `/clinics/${encodeURIComponent(clinic)}/members/${encodeURIComponent(member)}/role`, { role });
+
 /**
  * Deletes a file with everything in it (step 4, "Deleting a file"; the owner or an admin): its records and their bytes, its key's versions, its care team, the patients'
  * copies of it and the deposits accepted into it. For a care file whose records were copied into a new one (after its 200 key versions), or a patient the clinic no longer

@@ -88,3 +88,30 @@ describe('a clinic’s person signs in from their page', () => {
     await expect(app.start({ scope: ['openid', 'clinic'] })).rejects.toThrow(/page/);
   });
 });
+
+describe('who works at the app’s clinics', () => {
+  it('reads the clinics a clinic sign-in names, and refuses claims not in the guide’s form', async () => {
+    const { clinicsOf } = await import('../app.js');
+    expect(clinicsOf({ spine_clinics: [{ id: 'clinic-0000000001', member: 'member-000000001', role: 'doctor', extra: 1 }] })).toEqual([{ id: 'clinic-0000000001', member: 'member-000000001', role: 'doctor' }]);
+    expect(clinicsOf({ spine_clinics: [] })).toEqual([]);
+    expect(() => clinicsOf({})).toThrow(/spine_clinics/);
+    expect(() => clinicsOf({ spine_clinics: [{ id: 'c', member: 'm', role: 'chief' }] })).toThrow(/spine_clinics/);
+  });
+
+  it('asks for a clinic’s members with an assertion for exactly that address', async () => {
+    const s = await sodium();
+    const seen: string[] = [];
+    const sign = s.crypto_sign_keypair(), box = s.crypto_box_keypair();
+    const toB = (v: Uint8Array) => Buffer.from(v).toString('base64url');
+    const fetchFn = (async (input: string, init?: RequestInit) => {
+      const u = new URL(input);
+      if (u.pathname === '/.well-known/openid-configuration') return new Response(JSON.stringify({ issuer: URL_, jwks_uri: `${URL_}/jwks`, token_endpoint: `${URL_}/t`, authorization_endpoint: `${URL_}/a` }));
+      seen.push(String((init?.headers as Record<string, string>).authorization));
+      return new Response(JSON.stringify({ members: [{ member: 'm-1', sub: 's-1', role: 'desk', since: '2026-12-01T00:00:00Z' }] }));
+    }) as unknown as typeof fetch;
+    const app = spineApp({ url: URL_, clientId: 'app-1', redirectUri: PAGE.redirectUri, name: 'Cabinet App', keys: { sign: { public: toB(sign.publicKey), private: toB(sign.privateKey) }, box: { public: toB(box.publicKey), private: toB(box.privateKey) } }, sodium: s, fetch: fetchFn });
+    expect(await app.members('clinic-0000000001')).toEqual([{ member: 'm-1', sub: 's-1', role: 'desk', since: '2026-12-01T00:00:00Z' }]);
+    const claims = JSON.parse(Buffer.from(seen[0].slice('Bearer '.length).split('.')[1], 'base64url').toString());
+    expect(claims.aud).toBe(`${URL_}/api/backbone/apps/clinics/clinic-0000000001/members`);
+  });
+});

@@ -56,8 +56,26 @@ export interface SignedIn {
 /** One thing that happened, as step 8 tells it. */
 export interface SpineEvent {
   id: string;
-  kind: 'taken' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | (string & {});
-  sub: string; inbox: string | null; delivery?: string; skipped?: number; reason?: string; study?: string; until?: string; at: string;
+  kind: 'taken' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | 'member_added' | 'member_role' | 'member_removed' | (string & {});
+  sub: string; inbox?: string | null; delivery?: string; skipped?: number; reason?: string; study?: string; until?: string; at: string;
+  /** For `member_*`: the backbone clinic, the member's id in it and their role (for `member_removed`, the one they had; `reason` is `removed` or `account_deleted`). */
+  clinic?: string; member?: string; role?: Role;
+}
+
+/** A role in a clinic on the backbone. */
+export type Role = 'owner' | 'admin' | 'doctor' | 'desk';
+/** One of the person's clinics of this app, as a `clinic` sign-in's ID token names it (`spine_clinics`). */
+export interface ClinicPlace { id: string; member: string; role: Role }
+const ROLES: readonly string[] = ['owner', 'admin', 'doctor', 'desk'];
+
+/**
+ * The person's clinics of this app and their role in each, from the claims `checkIdToken` gave for a `clinic` sign-in: what the app gives its own data's
+ * access by, never what the page says. Throws when the claim is missing or not in the guide's form; `[]` for someone in no clinic.
+ */
+export function clinicsOf(claims: Record<string, unknown>): ClinicPlace[] {
+  const v = claims.spine_clinics;
+  if (!Array.isArray(v) || !v.every(c => c && typeof c.id === 'string' && typeof c.member === 'string' && ROLES.includes(c.role))) throw new SpineError('no spine_clinics in the guide\'s form: was the sign-in one that asked clinic?');
+  return v.map(c => ({ id: c.id, member: c.member, role: c.role }));
 }
 
 /** The inbox an app holds for a person (from the sealed part): its id, its key to seal to and its token. */
@@ -395,6 +413,14 @@ export function spineApp(config: AppConfig) {
       const proof = assertion(s, config.clientId, `${d.issuer}/api/apps/events`, config.keys.sign.private);
       const body = await json(await fetchFn(api(`/api/apps/events${after ? `?after=${encodeURIComponent(after)}` : ''}`), { headers: bearer(proof) }), 'events');
       return { events: (body.events as SpineEvent[]) ?? [], next: (body.next as string | null) ?? null, more: body.more === true };
+    },
+
+    /** One of the app's clinics' members, each by the `sub` the app knows (step 8): what the app checks its own list against after its server was down. */
+    async members(clinic: string): Promise<Array<{ member: string; sub: string; role: Role; since: string }>> {
+      const d = await discover();
+      const path = `/api/backbone/apps/clinics/${encodeURIComponent(clinic)}/members`;
+      const proof = assertion(s, config.clientId, `${d.issuer}${path}`, config.keys.sign.private);
+      return ((await json(await fetchFn(api(path), { headers: bearer(proof) }), 'members')).members as Array<{ member: string; sub: string; role: Role; since: string }>) ?? [];
     },
 
     /**

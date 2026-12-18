@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.0
+
+For Spine's word on who works at an app's clinics. Nothing to change: this only adds.
+
+New: `clinicsOf(claims)` reads `spine_clinics` from a `clinic` sign-in's checked ID token (each of the person's clinics of this app, with their member id and `role`), for the app's server to give its own data's access by; `SpineEvent` carries the feed's `member_added`, `member_role` and `member_removed` with `clinic`, `member`, `role` and, for a removal, `reason` (`removed` or `account_deleted`); `spineApp().members(clinic)` reads one of the app's clinics' members with the app's assertion, each by the `sub` it knows; `setRole(at, clinic, member, role)` changes a member's role in place, from a page with an owner's or admin's session. Types `Role` and `ClinicPlace`.
+
 ## 0.5.0
 
 For Spine's clinic sessions held in the person's page. **Changes an app must make:** a person of the clinic signs in from their own page, never through the app's server. Spine now sends a `clinic` sign-in's code back in the fragment, refuses it when redeemed with the app's secret, and binds the access token, the backbone session and every backbone call to a key the page made and cannot export (DPoP, RFC 9449); a session or token held by the app's server opens nothing, and every session made before is ended. `spineApp().backboneSession` is gone, and `spineApp().start` refuses a scope with `clinic`. `BackboneAt` takes the page's `key`, and `backboneCall` and `recordReader` prove each call with it.
