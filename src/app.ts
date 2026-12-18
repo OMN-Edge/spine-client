@@ -37,7 +37,7 @@ export interface SealedPart {
 export interface SignedIn {
   sub: string;
   scope: string[];
-  /** The access token: what a backbone session is made of. Used at once and never kept. */
+  /** The access token, for what the app's server may read with it (userinfo); a clinic's session is made in the person's page, never from this. */
   accessToken: string | null;
   /** The person's key the sealed part came from, and the part itself, when the person's device sealed one. */
   fromKey: string | null;
@@ -218,6 +218,8 @@ export function spineApp(config: AppConfig) {
      * takes a page key only signed for their own key. `prompt: 'unlock'` with both asks for that key alone, with no window (the backbone guide, step 10).
      */
     async start(o: { scope: readonly string[]; prompt?: 'none' | 'unlock'; pageKey?: string; copyKey?: { publicKey: string; version: number } }): Promise<{ url: string; state: string; verifier: string; nonce: string }> {
+      // A person of the clinic signs in from their own page (`startClinicSignIn`): the app's server never holds what opens the clinic.
+      if (o.scope.includes('clinic')) throw new SpineError('a clinic sign-in starts and ends in the person\'s page: startClinicSignIn, finishClinicSignIn and openBackbone');
       const d = await discover();
       const state = random(s, 24), nonce = random(s, 24), verifier = random(s, 48);
       if (o.prompt === 'unlock' && (!o.pageKey || !o.copyKey)) throw new SpineError('prompt=unlock asks for the key of a page, for a patient the app knows: give its page key and the patient\'s copy key');
@@ -393,12 +395,6 @@ export function spineApp(config: AppConfig) {
       const proof = assertion(s, config.clientId, `${d.issuer}/api/apps/events`, config.keys.sign.private);
       const body = await json(await fetchFn(api(`/api/apps/events${after ? `?after=${encodeURIComponent(after)}` : ''}`), { headers: bearer(proof) }), 'events');
       return { events: (body.events as SpineEvent[]) ?? [], next: (body.next as string | null) ?? null, more: body.more === true };
-    },
-
-    /** A session in a clinic's area (the backbone guide, step 1), from a sign-in that asked `clinic`. */
-    async backboneSession(accessToken: string): Promise<{ session: string; expires_at: string }> {
-      const body = await json(await fetchFn(api('/api/backbone/sessions'), { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ access_token: accessToken }) }), 'backbone session');
-      return sessionOf(body, 'backbone session');
     },
 
     /**

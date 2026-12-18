@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0
+
+For Spine's clinic sessions held in the person's page. **Changes an app must make:** a person of the clinic signs in from their own page, never through the app's server. Spine now sends a `clinic` sign-in's code back in the fragment, refuses it when redeemed with the app's secret, and binds the access token, the backbone session and every backbone call to a key the page made and cannot export (DPoP, RFC 9449); a session or token held by the app's server opens nothing, and every session made before is ended. `spineApp().backboneSession` is gone, and `spineApp().start` refuses a scope with `clinic`. `BackboneAt` takes the page's `key`, and `backboneCall` and `recordReader` prove each call with it.
+
+New, in the page: `pageKey()` (a WebCrypto P-256 key whose private half cannot be exported; keep it in IndexedDB to stay signed in across a reload), `startClinicSignIn`, `codeFromFragment`, `finishClinicSignIn` (gives the access token, kept by the page, and the ID token, for the app's server to check with `checkIdToken`), `openBackbone`, `dpopProof` and `PageError`. A drop-box session (`depositSession`) is still the app's server's, with its own key: it opens nothing of the clinic's.
+
+What it still trusts: the page code the app serves, which holds the key while it runs. A server that serves altered page code can still use the person's session while it is open.
+
 ## 0.4.0
 
 For Spine's appointment links sealed to the clinic. **Changes an app must make:** a link is for one of the app's backbone clinics, and its address is sealed to that clinic's drop box, so the app's server keeps it only sealed. `appLink(clinic, state, startsAt, endsAt, note)` and `askLink(inbox, clinic, hours, note)` take the clinic's id; `openReply` gives `{ clinic, dropboxVersion, sealedAddress, opens, until }` in place of `address`, and refuses a reply with the address in the open. Keep `sealedAddress` with the appointment and give it to the clinic's people in the app, whose device opens it.

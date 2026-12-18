@@ -1,4 +1,5 @@
 import { fromB64, toB64, type Sodium } from './sodium.js';
+import { dpopProof, type PageKey } from './page.js';
 import { START } from './sps2.js';
 import { openChunked, type Chunked, type ReadRange } from './chunked.js';
 
@@ -136,15 +137,19 @@ export function openRecord<T = Record<string, unknown>>(s: Sodium, key: Uint8Arr
   } catch { return null; }
 }
 
-/** Where a person of the clinic calls Spine from: the server and their backbone session. */
-export interface BackboneAt { server: string; session: string; fetch?: typeof fetch }
+/** Where a person of the clinic calls Spine from: the server, their backbone session, and the page's key it was made with (`openBackbone`), which proves every call. */
+export interface BackboneAt { server: string; session: string; key: PageKey; fetch?: typeof fetch }
+
+/** The headers that carry a session: the session, and a proof by the page's key for exactly this call. */
+const proved = async (at: BackboneAt, method: string, url: string) => ({ authorization: `DPoP ${at.session}`, dpop: await dpopProof(at.key, method, url, at.session) });
 
 /** A call to the backbone with this person's session. Spine's refusals carry a `code` to switch on, never the sentence. */
 export async function backboneCall<T = Record<string, unknown>>(at: BackboneAt, method: 'GET' | 'POST' | 'PUT' | 'DELETE', path: string, body?: unknown, headers: Record<string, string> = {}): Promise<{ ok: boolean; status: number; body: T & { code?: string }; headers: Headers }> {
   const binary = body instanceof Uint8Array;
-  const r = await (at.fetch ?? fetch)(`${at.server}/api/backbone${path}`, {
+  const url = `${at.server}/api/backbone${path}`;
+  const r = await (at.fetch ?? fetch)(url, {
     method,
-    headers: { authorization: `Bearer ${at.session}`, ...(body === undefined ? {} : { 'content-type': binary ? 'application/octet-stream' : 'application/json' }), ...headers },
+    headers: { ...(await proved(at, method, url)), ...(body === undefined ? {} : { 'content-type': binary ? 'application/octet-stream' : 'application/json' }), ...headers },
     body: body === undefined ? undefined : binary ? body as Uint8Array<ArrayBuffer> : JSON.stringify(body),
   });
   return { ok: r.ok, status: r.status, body: (await r.json().catch(() => ({}))) as T & { code?: string }, headers: r.headers };
@@ -158,7 +163,7 @@ export function recordReader(at: BackboneAt, clinic: string, record: string): { 
   const url = `${at.server}/api/backbone/clinics/${encodeURIComponent(clinic)}/records/${encodeURIComponent(record)}`;
   let version: number | null = null;
   const read: ReadRange = async (from, to) => {
-    const r = await (at.fetch ?? fetch)(url, { headers: { authorization: `Bearer ${at.session}`, range: `bytes=${from}-${to}`, 'if-range': `"${record}"` } });
+    const r = await (at.fetch ?? fetch)(url, { headers: { ...(await proved(at, 'GET', url)), range: `bytes=${from}-${to}`, 'if-range': `"${record}"` } });
     if (r.status !== 206 || !(r.headers.get('content-range') ?? '').startsWith(`bytes ${from}-${to}/`)) throw new Error(`Spine answered ${r.status} for bytes ${from}-${to}`);
     const v = Number(r.headers.get('x-key-version'));
     if (version === null) version = v; else if (v !== version) throw new Error('the record came under another key version');
