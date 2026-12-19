@@ -134,6 +134,10 @@ describe('what the app sends and reads', () => {
     // The address in the open is the old form, which Spine no longer sends to an app: refused.
     expect(t.app.openReply(reply({ v: 1, kind: 'link', address: `${URL_}/share/abc`, opens: good.opens, until: good.until }), inbox, window)).toBeNull();
     expect(t.app.openReply(reply({ ...good, dropbox_version: 0 }), inbox, window)).toBeNull();
+    // Where the app knows the clinic asked for and the drop box's version now: another clinic, or an older version, is refused; the same or a newer one is taken.
+    expect(t.app.openReply(reply(good), inbox, window, { clinic: 'clinic-0123456789ab', dropboxVersion: 2 })).not.toBeNull();
+    expect(t.app.openReply(reply(good), inbox, window, { dropboxVersion: 3 })).toBeNull();
+    expect(t.app.openReply(reply(good), inbox, window, { clinic: 'clinic-somewhere-else' })).toBeNull();
     expect(t.app.openReply(reply({ ...good, sealed_address: undefined }), inbox, window)).toBeNull();
     expect(t.app.openReply(reply({ ...good, until: '2026-12-25T00:00:00Z' }), inbox, window)).toBeNull();
     expect(t.app.openReply(reply({ v: 1, kind: 'declined' }), inbox, window)).toBe('declined');

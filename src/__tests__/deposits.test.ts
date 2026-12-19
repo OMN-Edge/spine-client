@@ -43,6 +43,9 @@ describe('a clinic\'s drop box, vouched for by the app', () => {
     expect(dropboxCertified(s, toB64(s, s.crypto_sign_keypair().publicKey), o, cert)).toBe(false);
     expect(dropboxCertified(s, signKey, o, null)).toBe(false);
     expect(() => app.dropboxCertificate(CLINIC, 0, dropbox.publicKey)).toThrow();
+    // A clinic id not in Spine's form (with a line break, or too short) is not signed: the message is one value to a line.
+    expect(() => app.dropboxCertificate(`${CLINIC}\n2`, 1, dropbox.publicKey)).toThrow();
+    expect(() => app.dropboxCertificate('short', 1, dropbox.publicKey)).toThrow();
   });
 
   it('sets a version from a reviewer\'s page with the certificate, its private half sealed to each reviewer', async () => {

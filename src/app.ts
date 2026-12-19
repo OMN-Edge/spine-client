@@ -337,9 +337,10 @@ export function spineApp(config: AppConfig) {
     /**
      * A reply about a link (steps 5 and 6), opened with the inbox's public key and the app's box key, so it opens only if the person's device made it: the clinic it is for,
      * the drop box's version and the link's address sealed to it (the app's server never has the address: a reviewer of that clinic opens it with `openLinkAddress`), with
-     * its times checked to lie around the appointment; that the person declined; or null.
+     * its times checked to lie around the appointment; that the person declined; or null. Give `expect` where the app knows it: the clinic the link was asked for, and the
+     * drop box's version now (`GET …/dropbox`), so a reply for another clinic, or sealed to an older version than the clinic's current one, is refused.
      */
-    openReply(reply: string, inboxKey: string, window: { starts: Date; ends: Date }): { clinic: string; dropboxVersion: number; sealedAddress: string; opens: string; until: string } | 'declined' | null {
+    openReply(reply: string, inboxKey: string, window: { starts: Date; ends: Date }, expect?: { clinic?: string; dropboxVersion?: number }): { clinic: string; dropboxVersion: number; sealedAddress: string; opens: string; until: string } | 'declined' | null {
       let body: Record<string, unknown>;
       try {
         const bytes = fromB64(s, reply);
@@ -355,6 +356,8 @@ export function spineApp(config: AppConfig) {
       const slack = 3 * 3_600_000;
       if (!Number.isFinite(opens) || !Number.isFinite(until) || until <= opens || opens < window.starts.getTime() - slack || until > window.ends.getTime() + slack) return null;
       if (typeof body.appointment === 'string' && Date.parse(body.appointment) !== window.starts.getTime()) return null;
+      if (expect?.clinic !== undefined && body.clinic !== expect.clinic) return null;
+      if (expect?.dropboxVersion !== undefined && (body.dropbox_version as number) < expect.dropboxVersion) return null;
       return { clinic: body.clinic, dropboxVersion: body.dropbox_version as number, sealedAddress: body.sealed_address, opens: new Date(opens).toISOString(), until: new Date(until).toISOString() };
     },
 
@@ -414,7 +417,7 @@ export function spineApp(config: AppConfig) {
      * patient's device trusts the key by.
      */
     dropboxCertificate(clinic: string, version: number, publicKey: string): string {
-      if (!Number.isSafeInteger(version) || version < 1 || !/^[A-Za-z0-9_-]{43}$/.test(publicKey)) throw new SpineError('a drop-box key: its version, from 1, and its X25519 public key in base64url');
+      if (!/^[A-Za-z0-9_-]{16,64}$/.test(clinic) || !Number.isSafeInteger(version) || version < 1 || !/^[A-Za-z0-9_-]{43}$/.test(publicKey)) throw new SpineError('a drop-box key: the clinic\'s id, its version, from 1, and its X25519 public key in base64url');
       return signDropboxKey(s, { app: config.clientId, clinic, version, publicKey }, config.keys.sign.private);
     },
 
