@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.0
+
+For Spine's drop box vouched for by the app, and deposits followed by their own secret. **Changes an app must make:** Spine keeps no drop-box key without the app's certificate of it, and a patient's device gives an appointment link only to a key whose certificate the app's key it pinned checks. When an owner's or admin's page makes a version, it asks the app's server for `spineApp().dropboxCertificate(clinic, version, publicKey)` (sign only for a person whose checked ID token names them owner or admin of that clinic: `clinicsOf`) and sends it with the key; `setDropbox(sodium, at, clinic, version, keyPair, reviewers, certificate)` does both halves of that call. A clinic whose drop box was set up before shows `needs_certificate` (`GET /api/backbone/clinics/<id>/dropbox`): its people's devices give it no link until an owner or admin makes the next version, so make it from the app's update. A deposit is followed by its own secret: `startDeposit` gives `secret` once, and `depositState`, `finishDeposit` and `cancelDeposit` send it (`X-Deposit-Secret`); keep it with the deposit's id. A deposit's call without it is answered `404`.
+
+New: `depositPlace(sodium, at, clinic, { clientId, signKey })` gives the drop box's key only when the app's own signing key vouched for it (`why`: `none`, `stale` or `not_vouched` otherwise), and `sealDepositHeader` seals a deposit's header only to such a key; `dropboxKeyMessage`, `signDropboxKey` and `dropboxCertified` are the pieces. Types `DepositAt`, `DepositPlace`, `VouchedDropbox`, `DepositHeader` and `Deposit`.
+
 ## 0.6.0
 
 For Spine's word on who works at an app's clinics. Nothing to change: this only adds.

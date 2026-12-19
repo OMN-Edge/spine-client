@@ -21,3 +21,7 @@ export {
 export { pageKey, dpopProof, startClinicSignIn, codeFromFragment, finishClinicSignIn, openBackbone, PageError, type PageKey, type ClinicPage } from './page.js';
 export { openChunked, ChunkError, KEEP_CHUNKS, READS_AT_ONCE, type Chunked, type ReadRange } from './chunked.js';
 export { sendPieces, heldUpTo, type Upload, type PieceSource, type PieceOptions } from './pieces.js';
+export { dropboxKeyMessage, signDropboxKey, dropboxCertified } from './dropbox-key.js';
+export {
+  setDropbox, depositPlace, sealDepositHeader, startDeposit, depositState, finishDeposit, cancelDeposit, type DepositAt, type DepositPlace, type VouchedDropbox, type DepositHeader, type Deposit,
+} from './deposits.js';

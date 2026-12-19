@@ -1,4 +1,5 @@
 import { fromB64, toB64, type Sodium } from './sodium.js';
+import { signDropboxKey } from './dropbox-key.js';
 
 /**
  * An app's server talking to Spine, as Spine's guide for clinic apps says (`docs/integrations.md` in Spine's repository; the step numbers below are its). One client for one Spine,
@@ -405,6 +406,16 @@ export function spineApp(config: AppConfig) {
       const from = Date.now() - 60_000;
       const cert = JSON.stringify({ v: 1, app: config.clientId, cabinet, name, key, not_before: new Date(from).toISOString(), not_after: new Date(from + Math.min(days, 90) * 86_400_000).toISOString() });
       return { cert, sig: toB64(s, s.crypto_sign_detached(s.from_string(cert), fromB64(s, config.keys.sign.private))), app: me };
+    },
+
+    /**
+     * The app's certificate of a version of one of its clinics' drop-box keys (the backbone guide, step 9, "The drop box's keys"), which the owner's or admin's page sends with
+     * the key (`setDropbox`). Sign only for a person the app knows is an owner or admin of that clinic (`clinicsOf` on their checked ID token): the certificate is what a
+     * patient's device trusts the key by.
+     */
+    dropboxCertificate(clinic: string, version: number, publicKey: string): string {
+      if (!Number.isSafeInteger(version) || version < 1 || !/^[A-Za-z0-9_-]{43}$/.test(publicKey)) throw new SpineError('a drop-box key: its version, from 1, and its X25519 public key in base64url');
+      return signDropboxKey(s, { app: config.clientId, clinic, version, publicKey }, config.keys.sign.private);
     },
 
     /** What happened since `after` (step 8), proved with an assertion signed by the app's own key. */
