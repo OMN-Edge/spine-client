@@ -47,13 +47,14 @@ const answer = async (res: Response, what: string) => {
  * `['openid', 'clinic']`, with `email` or `profile` if the app needs them; never a patient's scope. Give the `nonce` the app's server chose when it will check
  * the ID token itself.
  */
-export async function startClinicSignIn(p: ClinicPage, o: { scope?: readonly string[]; nonce?: string } = {}): Promise<{ url: string; state: string; verifier: string; nonce: string }> {
+export async function startClinicSignIn(p: ClinicPage, o: { scope?: readonly string[]; nonce?: string; /** The member's keys kept in their Spine account (the guide's step 11): the public half of a key pair the page made for this sign-in (`pageKeyPair`), and a label for a new one (`memberKeySlot`). */ memberKeys?: { pageKey: string; newSlot?: string } } = {}): Promise<{ url: string; state: string; verifier: string; nonce: string }> {
   const scope = o.scope ?? ['openid', 'clinic'];
   if (!scope.includes('clinic')) throw new PageError('a page signs in a person of the clinic: the scope asks clinic');
   const state = randomText(24), verifier = randomText(48), nonce = o.nonce ?? randomText(24);
   const q = new URLSearchParams({
     response_type: 'code', response_mode: 'fragment', client_id: p.clientId, redirect_uri: p.redirectUri, scope: scope.join(' '), state, nonce,
     code_challenge: await sha256(verifier), code_challenge_method: 'S256',
+    ...(o.memberKeys ? { page_key: o.memberKeys.pageKey, ...(o.memberKeys.newSlot ? { member_key: o.memberKeys.newSlot } : {}) } : {}),
   });
   return { url: `${p.url}/connect-app?${q}`, state, verifier, nonce };
 }
@@ -67,6 +68,15 @@ export function codeFromFragment(p: ClinicPage, hash: string, state: string): st
   const code = f.get('code');
   if (!code) throw new PageError('no code in the answer');
   return code;
+}
+
+/**
+ * The member's keys kept in their Spine account (the guide's step 11), as Spine's page put them in the fragment of the address the person came back to, beside the
+ * code: `openMemberKeys`. Null when there are none. Read it from the same `location.hash` as the code, after `codeFromFragment` checked it is this sign-in's.
+ */
+export function memberSealedOf(hash: string): string | null {
+  const v = new URLSearchParams(hash.replace(/^#/, '')).get('member_sealed');
+  return v && /^[A-Za-z0-9_-]+$/.test(v) ? v : null;
 }
 
 /**

@@ -86,25 +86,31 @@ export const sameCode = (typed: string, code: string) => asWritten(typed) === co
 /** Who opens a care file besides its care team: the clinic's admins too, or nobody else. Every patient has a care file of their own. */
 export type Access = 'care_team_and_admins' | 'care_team';
 
-/** Everything the owner's device makes when the clinic is set up (step 2), and the body Spine takes. `r` is shown to the owner once and kept nowhere. */
-export function newClinic(s: Sodium, name: string, access: Access = 'care_team_and_admins') {
+/**
+ * Everything the owner's device makes when the clinic is set up (step 2), and the body Spine takes. `r` is shown to the owner once and kept nowhere. With `kept`, the owner's
+ * key is the one kept in their Spine account (step 11: `openMemberKeys` for the label `memberKeySlot` made), and the body says so.
+ */
+export function newClinic(s: Sodium, name: string, access: Access = 'care_team_and_admins', kept?: { slot: string; keys: KeyPair }) {
   const k = s.crypto_secretbox_keygen();
-  const me = keyPair(s);
+  const me = kept?.keys ?? keyPair(s);
   const r = s.randombytes_buf(32);
   const recovery = recoveryPair(s, r);
-  return { k, me, r, recovery, body: { name, public_key: me.publicKey, wrapped: sealTo(s, k, me.publicKey), recovery_key: recovery.publicKey, recovery_wrapped: sealTo(s, k, recovery.publicKey), access } };
+  return { k, me, r, recovery, body: { name, public_key: me.publicKey, wrapped: sealTo(s, k, me.publicKey), recovery_key: recovery.publicKey, recovery_wrapped: sealTo(s, k, recovery.publicKey), access, ...(kept ? { key_slot: kept.slot } : {}) } };
 }
 
-/** A new version of `K` after someone was removed (step 7): sealed to exactly the active members left, and to the recovery key's public half. */
-export function nextVersion(s: Sodium, version: number, members: ReadonlyArray<{ id: string; public_key: string }>, recoveryKey: string) {
+/**
+ * A new version of `K` after someone was removed (step 7): sealed to exactly the active members left, and to the recovery key's public half. `recoverySet`: which
+ * recovery key that is (the clinic's `recovery_set`), needed once the owner has replaced it (step 8).
+ */
+export function nextVersion(s: Sodium, version: number, members: ReadonlyArray<{ id: string; public_key: string }>, recoveryKey: string, recoverySet?: number) {
   const k = s.crypto_secretbox_keygen();
-  return { k, body: { version, wrapped: members.map(m => ({ member_id: m.id, wrapped: sealTo(s, k, m.public_key) })), recovery_wrapped: sealTo(s, k, recoveryKey) } };
+  return { k, body: { version, wrapped: members.map(m => ({ member_id: m.id, wrapped: sealTo(s, k, m.public_key) })), recovery_wrapped: sealTo(s, k, recoveryKey), ...(recoverySet !== undefined ? { recovery_set: recoverySet } : {}) } };
 }
 
 /** A new care file's key, sealed to each who opens it and to the recovery key (step 4): the body Spine takes. */
-export function newCareFile(s: Sodium, careTeam: readonly string[], openers: ReadonlyArray<{ id: string; public_key: string }>, recoveryKey: string) {
+export function newCareFile(s: Sodium, careTeam: readonly string[], openers: ReadonlyArray<{ id: string; public_key: string }>, recoveryKey: string, recoverySet?: number) {
   const f = s.crypto_secretbox_keygen();
-  return { f, body: { care_team: [...careTeam], keys: openers.map(m => ({ member_id: m.id, wrapped: sealTo(s, f, m.public_key) })), recovery_wrapped: sealTo(s, f, recoveryKey) } };
+  return { f, body: { care_team: [...careTeam], keys: openers.map(m => ({ member_id: m.id, wrapped: sealTo(s, f, m.public_key) })), recovery_wrapped: sealTo(s, f, recoveryKey), ...(recoverySet !== undefined ? { recovery_set: recoverySet } : {}) } };
 }
 
 /** The id of a shared file that says nothing: a keyed hash of the app's own id for it under version 1 of `K`, so Spine sees no patient's number and the id never changes. */

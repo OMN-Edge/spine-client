@@ -18,7 +18,8 @@ export {
   CHUNK, START, MAX_BYTES, MAX_STUDY, bigKey, chunkRange, chunksOf, sealedSize, sealHead, sealChunk, openHead, openChunk, openFile, sealFile, sealedSource, studySource, contentHash,
   type Place, type Sps2Header, type SealedSource,
 } from './sps2.js';
-export { pageKey, dpopProof, startClinicSignIn, codeFromFragment, finishClinicSignIn, openBackbone, PageError, type PageKey, type ClinicPage } from './page.js';
+export { pageKey, dpopProof, startClinicSignIn, codeFromFragment, memberSealedOf, finishClinicSignIn, openBackbone, PageError, type PageKey, type ClinicPage } from './page.js';
+export { memberKeySlot, openMemberKeys, memberKeyFor, rekeyBody, newRecovery, fileRecoveryBody, type MemberKey } from './member-keys.js';
 export { openChunked, ChunkError, KEEP_CHUNKS, READS_AT_ONCE, type Chunked, type ReadRange } from './chunked.js';
 export { sendPieces, heldUpTo, type Upload, type PieceSource, type PieceOptions } from './pieces.js';
 export { dropboxKeyMessage, signDropboxKey, dropboxCertified } from './dropbox-key.js';

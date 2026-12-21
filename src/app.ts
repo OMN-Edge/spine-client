@@ -57,7 +57,7 @@ export interface SignedIn {
 /** One thing that happened, as step 8 tells it. */
 export interface SpineEvent {
   id: string;
-  kind: 'taken' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | 'member_added' | 'member_role' | 'member_removed' | (string & {});
+  kind: 'taken' | 'refused' | 'study_taken' | 'study_declined' | 'study_expired' | 'history_window' | 'inbox_ended' | 'ended' | 'member_added' | 'member_role' | 'member_removed' | 'member_key' | (string & {});
   sub: string; inbox?: string | null; delivery?: string; skipped?: number; reason?: string; study?: string; until?: string; at: string;
   /** For `member_*`: the backbone clinic, the member's id in it and their role (for `member_removed`, the one they had; `reason` is `removed` or `account_deleted`). */
   clinic?: string; member?: string; role?: Role;
