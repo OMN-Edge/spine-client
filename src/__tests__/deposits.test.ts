@@ -55,7 +55,7 @@ describe('a clinic\'s drop box, vouched for by the app', () => {
     const at = { server: URL_, session: 's-1', key: await pageKey(), fetch: fetchFn };
     const dropbox = keyPair(s), ana = keyPair(s), bogdan = keyPair(s);
     const cert = app.dropboxCertificate(CLINIC, 1, dropbox.publicKey);
-    const done = await setDropbox(s, at, CLINIC, 1, dropbox, [{ id: 'm-ana', public_key: ana.publicKey }, { id: 'm-bogdan', public_key: bogdan.publicKey }], cert);
+    const done = await setDropbox(s, at, CLINIC, 1, dropbox, [{ id: 'm-ana', public_key: ana.publicKey }, { id: 'm-bogdan', public_key: bogdan.publicKey }], { 'm-ana': ana.publicKey, 'm-bogdan': bogdan.publicKey }, cert);
     expect(done.ok).toBe(true);
     expect(sent[0]!.url).toBe(`${URL_}/api/backbone/clinics/${CLINIC}/dropbox`);
     expect(sent[0]!.body).toMatchObject({ version: 1, public_key: dropbox.publicKey, certificate: cert });

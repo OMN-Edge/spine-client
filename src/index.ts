@@ -8,9 +8,13 @@ export {
   type SpineApp, type ClinicPlace, type Role, type AppConfig, type SealedPart, type SignedIn, type SpineEvent, type Inbox, type VisitFile,
 } from './app.js';
 export {
-  keyPair, sealTo, openSealedKey, openLinkAddress, recoveryPair, recoveryText, recoveryFromText, fingerprint, sameCode, newClinic, nextVersion, newCareFile, sharedFileId, sealRecord, openRecord,
-  backboneCall, setRole, recordReader, openLargeRecord, deleteFile, makeCopy, saveCopy, listCopies, endCopy, type KeyPair, type Access, type BackboneAt,
+  keyPair, sealTo, openSealedKey, openLinkAddress, recoveryPair, recoveryText, recoveryFromText, fingerprint, sameCode, clinicIdOf, newClinic, checkedRecovery, nextVersion, newCareFile, nextFileVersion, sharedFileId, sealRecord, openRecord,
+  backboneCall, setRole, recordReader, openLargeRecord, deleteFile, makeCopy, saveCopy, listCopies, endCopy, type RecoveryKey, type KeyPair, type Access, type BackboneAt,
 } from './backbone.js';
+export {
+  linkVersion, startCheck, isStartCheck, readCheck, invitationText, readInvitation, startMark, fileStart, openClinicKeys, openFileKeys, uncheckedOf, sealToMembers, sealVersionsTo, sealClinicKeysTo,
+  UncheckedKeyError, type KeyPlace, type KeyLink, type SealedVersion, type OpenedVersions, type Member, type CheckedKeys,
+} from './key-chain.js';
 export {
   pageKeyPair, openPageSealed, patientKeyPair, sealCopy, openCopy, readCopy, copyVersions, readCopyVersion, type CopyPlace, type CopyAt,
 } from './patient.js';

@@ -1,6 +1,7 @@
 import { fromB64, toB64, type Sodium } from './sodium.js';
 import { dropboxCertified } from './dropbox-key.js';
-import { backboneCall, sealTo, type BackboneAt, type KeyPair } from './backbone.js';
+import { backboneCall, type BackboneAt, type KeyPair } from './backbone.js';
+import { sealToMembers, type CheckedKeys, type Member } from './key-chain.js';
 import { SpineError } from './app.js';
 import type { Upload } from './pieces.js';
 
@@ -13,12 +14,11 @@ import type { Upload } from './pieces.js';
 
 /**
  * A new version of the drop box's key pair (step 9, "The drop box's keys"), set from an owner's or admin's page: its private half sealed to each member who may review (`reviewers`,
- * every active one whose role may and nobody else), its public half with the app's `certificate` of it, which the page asks the app's server for (`dropboxCertificate`). Spine
+ * every active one whose role may and nobody else, each by a key the clinic's people checked: `UncheckedKeyError` otherwise), its public half with the app's `certificate` of it, which the page asks the app's server for (`dropboxCertificate`). Spine
  * refuses a key without a good certificate (`400 certificate`). Keep `dropbox` nowhere: each reviewer opens their sealed copy of the private half.
  */
-export function setDropbox(s: Sodium, at: BackboneAt, clinic: string, version: number, dropbox: KeyPair, reviewers: ReadonlyArray<{ id: string; public_key: string }>, certificate: string) {
-  const privateKey = fromB64(s, dropbox.privateKey);
-  const wrapped = reviewers.map(m => ({ member_id: m.id, wrapped: sealTo(s, privateKey, m.public_key) }));
+export async function setDropbox(s: Sodium, at: BackboneAt, clinic: string, version: number, dropbox: KeyPair, reviewers: readonly Member[], checked: CheckedKeys, certificate: string) {
+  const wrapped = sealToMembers(s, fromB64(s, dropbox.privateKey), reviewers, checked);
   return backboneCall<{ ok: boolean; version: number }>(at, 'POST', `/clinics/${encodeURIComponent(clinic)}/dropbox`, { version, public_key: dropbox.publicKey, certificate, wrapped });
 }
 

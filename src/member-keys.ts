@@ -1,5 +1,6 @@
 import { fromB64, toB64, type Sodium } from './sodium.js';
-import { sealTo, type KeyPair } from './backbone.js';
+import { checkedRecovery, sealTo, type KeyPair, type RecoveryKey } from './backbone.js';
+import { startMark } from './key-chain.js';
 
 /**
  * A clinic member's key kept in their Spine account, a new printed recovery key, and a member's new key pair (Spine's backbone guide, steps 8 and 11). The key kept in the
@@ -46,11 +47,13 @@ export const memberKeyFor = (keys: readonly MemberKey[], publicKey: string): Key
 /**
  * A member's new key pair (step 8): moved into their account (`keySlot`, with the key pair opened for it), back onto a device (`keySlot` null, with a new `keyPair`),
  * or the owner's after every device was lost. The clinic's key of each version this member holds, and each care file's key of each version they hold, sealed to it:
- * the body of `PUT /api/backbone/clinics/<id>/me/key`. A care file left out is sealed to them again by someone who opens it.
+ * the body of `PUT /api/backbone/clinics/<id>/me/key`. A care file left out is sealed to them again by someone who opens it. `check`: the clinic's check code, from version 1
+ * where this device holds it (`startCheck`), or as a colleague showed it to someone who lost their device.
  */
-export function rekeyBody(s: Sodium, me: KeyPair, clinicKeys: ReadonlyArray<{ version: number; k: Uint8Array }>, careFiles: ReadonlyArray<{ fileId: string; keys: ReadonlyArray<{ version: number; f: Uint8Array }> }>, keySlot: string | null) {
+export function rekeyBody(s: Sodium, me: KeyPair, check: string, clinicKeys: ReadonlyArray<{ version: number; k: Uint8Array }>, careFiles: ReadonlyArray<{ fileId: string; keys: ReadonlyArray<{ version: number; f: Uint8Array }> }>, keySlot: string | null) {
   return {
     public_key: me.publicKey,
+    start_mark: startMark(s, me, check),
     wrapped: clinicKeys.map(x => ({ version: x.version, wrapped: sealTo(s, x.k, me.publicKey) })),
     files: careFiles.map(c => ({ file_id: c.fileId, keys: c.keys.map(x => ({ version: x.version, wrapped: sealTo(s, x.f, me.publicKey) })) })),
     key_slot: keySlot,
@@ -59,15 +62,17 @@ export function rekeyBody(s: Sodium, me: KeyPair, clinicKeys: ReadonlyArray<{ ve
 
 /**
  * A new printed recovery key (step 8), on the owner's device: `r` to show once and keep nowhere, its key pair, and the body of `PUT /api/backbone/clinics/<id>/recovery`
- * with every version of the clinic's key sealed to it. Keep `recovery.publicKey` where the app kept the first, and seal new versions to it from then on.
+ * with every version of the clinic's key sealed to it, and its mark for the clinic's check code (`startCheck`). Keep `recovery.publicKey` where the app kept the first, and seal new versions to it from then on.
  */
-export function newRecovery(s: Sodium, clinicKeys: ReadonlyArray<{ version: number; k: Uint8Array }>) {
+export function newRecovery(s: Sodium, check: string, clinicKeys: ReadonlyArray<{ version: number; k: Uint8Array }>) {
   const r = s.randombytes_buf(32);
   const pair = s.crypto_box_seed_keypair(r);
   const recovery: KeyPair = { publicKey: toB64(s, pair.publicKey), privateKey: toB64(s, pair.privateKey) };
-  return { r, recovery, body: { recovery_key: recovery.publicKey, wrapped: clinicKeys.map(x => ({ version: x.version, wrapped: sealTo(s, x.k, recovery.publicKey) })) } };
+  return { r, recovery, body: { recovery_key: recovery.publicKey, recovery_mark: startMark(s, recovery, check), wrapped: clinicKeys.map(x => ({ version: x.version, wrapped: sealTo(s, x.k, recovery.publicKey) })) } };
 }
 
-/** A care file's key, every version, sealed to the clinic's present recovery key: the body of `PUT /api/backbone/clinics/<id>/files/<file>/recovery`. */
-export const fileRecoveryBody = (s: Sodium, fileKeys: ReadonlyArray<{ version: number; f: Uint8Array }>, recoveryKey: string, recoverySet: number) =>
-  ({ keys: fileKeys.map(x => ({ version: x.version, wrapped: sealTo(s, x.f, recoveryKey) })), recovery_set: recoverySet });
+/** A care file's key, every version, sealed to the clinic's present recovery key (checked as everywhere: `RecoveryKey`): the body of `PUT /api/backbone/clinics/<id>/files/<file>/recovery`. */
+export const fileRecoveryBody = (s: Sodium, fileKeys: ReadonlyArray<{ version: number; f: Uint8Array }>, recovery: RecoveryKey) => {
+  const to = checkedRecovery(recovery);
+  return { keys: fileKeys.map(x => ({ version: x.version, wrapped: sealTo(s, x.f, to) })), ...(recovery.set !== undefined ? { recovery_set: recovery.set } : {}) };
+};

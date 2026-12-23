@@ -1,6 +1,7 @@
 import { fromB64, toB64, type Sodium } from './sodium.js';
 import { dpopProof, type PageKey } from './page.js';
 import { START } from './sps2.js';
+import { linkVersion, sealToMembers, startCheck, startMark, UncheckedKeyError, type CheckedKeys, type Member } from './key-chain.js';
 import { openChunked, type Chunked, type ReadRange } from './chunked.js';
 
 /**
@@ -42,7 +43,7 @@ export function recoveryPair(s: Sodium, r: Uint8Array): KeyPair {
 
 /** Crockford's base32: no I, L, O or U, so what is written by hand is read back the same. */
 const B32 = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
-function base32(bytes: Uint8Array): string {
+export function base32(bytes: Uint8Array): string {
   let bits = 0, value = 0, out = '';
   for (const b of bytes) { value = (value << 8) | b; bits += 8; while (bits >= 5) { out += B32[(value >>> (bits - 5)) & 31]; bits -= 5; } }
   if (bits > 0) out += B32[(value << (5 - bits)) & 31];
@@ -86,8 +87,14 @@ export const sameCode = (typed: string, code: string) => asWritten(typed) === co
 /** Who opens a care file besides its care team: the clinic's admins too, or nobody else. Every patient has a care file of their own. */
 export type Access = 'care_team_and_admins' | 'care_team';
 
+/** The id of the clinic a set-up makes: a hash of what the owner's device made for it, which Spine works out the same way, so the marks can name the clinic before Spine answers. */
+export const clinicIdOf = (s: Sodium, b: { public_key: string; wrapped: string; recovery_key: string; recovery_wrapped: string }): string =>
+  toB64(s, s.crypto_generichash(64, s.from_string(['spine-clinic-id:v1', b.public_key, b.wrapped, b.recovery_key, b.recovery_wrapped].join('\n')), null).slice(0, 16));
+
 /**
- * Everything the owner's device makes when the clinic is set up (step 2), and the body Spine takes. `r` is shown to the owner once and kept nowhere. With `kept`, the owner's
+ * Everything the owner's device makes when the clinic is set up (step 2), and the body Spine takes. `clinic` is the id Spine will answer with, made from what the device made: use
+ * this one, and stop if Spine's answer names another. `r` is shown to the owner once and kept nowhere; `check` goes with every
+ * invitation (`invitationText`) and never to Spine. With `kept`, the owner's
  * key is the one kept in their Spine account (step 11: `openMemberKeys` for the label `memberKeySlot` made), and the body says so.
  */
 export function newClinic(s: Sodium, name: string, access: Access = 'care_team_and_admins', kept?: { slot: string; keys: KeyPair }) {
@@ -95,22 +102,52 @@ export function newClinic(s: Sodium, name: string, access: Access = 'care_team_a
   const me = kept?.keys ?? keyPair(s);
   const r = s.randombytes_buf(32);
   const recovery = recoveryPair(s, r);
-  return { k, me, r, recovery, body: { name, public_key: me.publicKey, wrapped: sealTo(s, k, me.publicKey), recovery_key: recovery.publicKey, recovery_wrapped: sealTo(s, k, recovery.publicKey), access, ...(kept ? { key_slot: kept.slot } : {}) } };
+  const sealed = { public_key: me.publicKey, wrapped: sealTo(s, k, me.publicKey), recovery_key: recovery.publicKey, recovery_wrapped: sealTo(s, k, recovery.publicKey) };
+  const clinic = clinicIdOf(s, sealed);
+  const check = startCheck(s, clinic, k);
+  return {
+    k, me, r, recovery, clinic, check,
+    body: {
+      name, ...sealed, start_mark: startMark(s, me, check), recovery_mark: startMark(s, recovery, check), access, ...(kept ? { key_slot: kept.slot } : {}),
+    },
+  };
 }
 
 /**
- * A new version of `K` after someone was removed (step 7): sealed to exactly the active members left, and to the recovery key's public half. `recoverySet`: which
- * recovery key that is (the clinic's `recovery_set`), needed once the owner has replaced it (step 8).
+ * Which recovery key a version is sealed to: `publicKey` as Spine shows it now (`recovery_key`), `kept` as the clinic's own people keep it (in their own sealed record, from the owner's
+ * page that made it), and the clinic's `recovery_set`, needed once the owner has replaced it (step 8). When the two differ, nothing is sealed: the owner replaced it, or Spine names a key
+ * of its own, and only the owner can say which. Never fill `kept` from Spine's answer.
  */
-export function nextVersion(s: Sodium, version: number, members: ReadonlyArray<{ id: string; public_key: string }>, recoveryKey: string, recoverySet?: number) {
+export interface RecoveryKey { publicKey: string; kept: string; set?: number }
+/** The recovery key's public half to seal to, only when it is the one the clinic's people keep (`UncheckedKeyError` naming `recovery` otherwise). */
+export function checkedRecovery(r: RecoveryKey): string {
+  if (!r.kept || r.kept !== r.publicKey) throw new UncheckedKeyError(['recovery']);
+  return r.kept;
+}
+const toRecovery = (s: Sodium, key: Uint8Array, r: RecoveryKey) => ({ recovery_wrapped: sealTo(s, key, checkedRecovery(r)), ...(r.set !== undefined ? { recovery_set: r.set } : {}) });
+
+/**
+ * A new version of `K` after someone was removed (step 7): sealed to exactly the active members left, each by a key the clinic's people checked (`UncheckedKeyError` otherwise), and
+ * to the recovery key, with the proof that whoever made it held `follows`, the latest version that holds (`openClinicKeys`).
+ */
+export function nextVersion(s: Sodium, clinic: string, version: number, follows: { version: number; key: Uint8Array }, members: readonly Member[], checked: CheckedKeys, recovery: RecoveryKey) {
   const k = s.crypto_secretbox_keygen();
-  return { k, body: { version, wrapped: members.map(m => ({ member_id: m.id, wrapped: sealTo(s, k, m.public_key) })), recovery_wrapped: sealTo(s, k, recoveryKey), ...(recoverySet !== undefined ? { recovery_set: recoverySet } : {}) } };
+  return { k, body: { version, link: linkVersion(s, { clinic }, version, k, follows), wrapped: sealToMembers(s, k, members, checked), ...toRecovery(s, k, recovery) } };
 }
 
-/** A new care file's key, sealed to each who opens it and to the recovery key (step 4): the body Spine takes. */
-export function newCareFile(s: Sodium, careTeam: readonly string[], openers: ReadonlyArray<{ id: string; public_key: string }>, recoveryKey: string, recoverySet?: number) {
+/**
+ * A new care file's key, sealed to each who opens it, each by a checked key, and to the recovery key (step 4): the body Spine takes. Once Spine answered the file's id, keep
+ * `fileStart(sodium, clinic, <the file's id>, f)` beside the id in the app's own sealed record: it is what every device checks version 1 with.
+ */
+export function newCareFile(s: Sodium, careTeam: readonly string[], openers: readonly Member[], checked: CheckedKeys, recovery: RecoveryKey) {
   const f = s.crypto_secretbox_keygen();
-  return { f, body: { care_team: [...careTeam], keys: openers.map(m => ({ member_id: m.id, wrapped: sealTo(s, f, m.public_key) })), recovery_wrapped: sealTo(s, f, recoveryKey), ...(recoverySet !== undefined ? { recovery_set: recoverySet } : {}) } };
+  return { f, body: { care_team: [...careTeam], keys: sealToMembers(s, f, openers, checked), ...toRecovery(s, f, recovery) } };
+}
+
+/** A care file's next version, after someone who held its key left it (step 4), with the proof that whoever made it held `follows` (`openFileKeys`'s `latest`). */
+export function nextFileVersion(s: Sodium, place: { clinic: string; file: string }, version: number, follows: { version: number; key: Uint8Array }, openers: readonly Member[], checked: CheckedKeys, recovery: RecoveryKey) {
+  const f = s.crypto_secretbox_keygen();
+  return { f, body: { version, link: linkVersion(s, place, version, f, follows), keys: sealToMembers(s, f, openers, checked), ...toRecovery(s, f, recovery) } };
 }
 
 /** The id of a shared file that says nothing: a keyed hash of the app's own id for it under version 1 of `K`, so Spine sees no patient's number and the id never changes. */

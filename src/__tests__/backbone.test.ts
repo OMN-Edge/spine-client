@@ -20,13 +20,15 @@ describe('a clinic\'s keys', () => {
     const s = await sodium();
     const c = newClinic(s, 'Cabinet Exemplu');
     const a = keyPair(s), b = keyPair(s);
-    const v2 = nextVersion(s, 2, [{ id: 'a', public_key: a.publicKey }], c.recovery.publicKey);
+    const checked = { a: a.publicKey, b: b.publicKey }, paper = { publicKey: c.recovery.publicKey, kept: c.recovery.publicKey };
+    const v2 = nextVersion(s, 'clinic-1', 2, { version: 1, key: c.k }, [{ id: 'a', public_key: a.publicKey }], checked, paper);
     expect(v2.body.wrapped.map(w => w.member_id)).toEqual(['a']);
     expect(openSealedKey(s, v2.body.wrapped[0]!.wrapped, a)).toEqual(v2.k);
     expect(openSealedKey(s, v2.body.recovery_wrapped, c.recovery)).toEqual(v2.k);
-    const f = newCareFile(s, ['a'], [{ id: 'a', public_key: a.publicKey }, { id: 'b', public_key: b.publicKey }], c.recovery.publicKey);
+    const f = newCareFile(s, ['a'], [{ id: 'a', public_key: a.publicKey }, { id: 'b', public_key: b.publicKey }], checked, paper);
     expect(f.body.keys.map(k => openSealedKey(s, k.wrapped, k.member_id === 'a' ? a : b))).toEqual([f.f, f.f]);
     expect(f.body.care_team).toEqual(['a']);
+    expect(f.body.keys.map(k => k.public_key)).toEqual([a.publicKey, b.publicKey]);
   });
 
   it('writes R so it reads back, and catches a group mistyped', async () => {
